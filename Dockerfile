@@ -1,11 +1,11 @@
-FROM node:22-alpine AS base
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS base
 
 # ── DEPS stage ──
 FROM base AS deps
 WORKDIR /app
-RUN apk add --no-cache libc6-compat
+ENV NEXT_TELEMETRY_DISABLED=1
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --no-fund --no-audit
 
 # ── BUILD stage ──
 FROM base AS builder
@@ -21,6 +21,9 @@ ARG NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
 ARG NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
 ARG NEXT_PUBLIC_FIREBASE_APP_ID
 ARG NEXT_PUBLIC_FIRESTORE_DATABASE_ID
+ARG NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID
+ARG NEXT_PUBLIC_SITE_URL
+ENV NEXT_TELEMETRY_DISABLED=1
 
 ENV NEXT_PUBLIC_FIREBASE_API_KEY=$NEXT_PUBLIC_FIREBASE_API_KEY
 ENV NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=$NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
@@ -43,11 +46,12 @@ RUN npm run build
 
 # ── RUNNER stage ──
 FROM base AS runner
+# The runtime executes node directly. Do not ship the npm CLI's dependency tree.
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client && apk add --no-cache ffmpeg \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 WORKDIR /app
 
-ENV NODE_ENV production
-ENV NEXT_TELEMETRY_DISABLED 1
-ENV PORT 3000
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=8080 HOSTNAME=0.0.0.0
 
 # Create non-root user (Cloud Run best practice)
 RUN addgroup --system --gid 1001 nodejs
@@ -61,7 +65,7 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
 USER nextjs
 
-EXPOSE 3000
+EXPOSE 8080
 
 # The Next.js standalone server.js binds to 0.0.0.0; Cloud Run sets PORT automatically.
 CMD ["node", "server.js"]

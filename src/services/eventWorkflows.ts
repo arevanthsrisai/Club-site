@@ -42,7 +42,8 @@ export async function exportEventWorkflow(
     eventId: string,
     workflow: WorkflowType,
     format: ExportFormatId,
-    search?: string
+    search?: string,
+    sessionId?: string
 ): Promise<void> {
     const headers = await getAuthHeaders();
     if (!headers) throw new WorkflowError("Sign in required.", 401);
@@ -50,7 +51,7 @@ export async function exportEventWorkflow(
     const res = await fetch("/api/admin/events/export", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...headers },
-        body: JSON.stringify({ eventId, workflow, format, search: search || "" }),
+        body: JSON.stringify({ eventId, workflow, format, sessionId, search: search || "" }),
     });
 
     if (!res.ok) {

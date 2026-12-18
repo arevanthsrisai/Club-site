@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from "react";
 import { getOnboardingConfig, updateOnboardingConfig, OnboardingConfig } from "@/lib/api";
-import { Plus, Trash2, Save, Settings, AlertTriangle, X } from "lucide-react";
+import { Plus, Trash2, Save, Settings, X } from "lucide-react";
+import Link from "@/components/admin/Workspace";
 import { useToast } from "@/components/ui/Toast";
 
 interface SettingsPanelProps {
@@ -57,7 +58,7 @@ export default function SettingsPanel({ onClose }: SettingsPanelProps) {
     if (loading) return <div className="p-8 text-white">Loading...</div>;
 
     return (
-        <div className="bg-gray-900 border border-white/10 rounded-2xl overflow-hidden flex flex-col h-[600px] animate-in slide-in-from-bottom-5">
+        <div className="bg-gray-900 border border-white/10 rounded-2xl overflow-hidden flex flex-col min-h-[22rem] max-h-[80dvh] animate-in slide-in-from-bottom-5">
             {/* Header */}
             <div className="p-4 border-b border-white/10 flex justify-between items-center bg-black/40">
                 <div className="flex items-center gap-3">
@@ -66,7 +67,7 @@ export default function SettingsPanel({ onClose }: SettingsPanelProps) {
                 </div>
                 <div className="flex items-center gap-2">
                     <button
-                        onClick={onClose}
+                        aria-label="Close settings" onClick={onClose}
                         className="p-2 hover:bg-white/10 rounded-lg text-gray-400 hover:text-white transition-colors"
                         title="Close"
                     >
@@ -151,33 +152,11 @@ export default function SettingsPanel({ onClose }: SettingsPanelProps) {
                     </div>
                 </div>
 
-                <div className="mt-8 pt-8 border-t border-white/10">
-                    <h2 className="text-xl font-bold mb-4 flex items-center gap-2 text-red-400">
-                        <AlertTriangle size={20} /> System Maintenance
-                    </h2>
-                    <div className="bg-red-500/5 border border-red-500/20 rounded-xl p-6 flex flex-col md:flex-row items-center justify-between gap-4">
-                        <div>
-                            <h3 className="font-bold text-red-200">Archive Old Logs</h3>
-                            <p className="text-sm text-gray-400">Delete audit logs older than 30 days to free up storage space.</p>
-                        </div>
-                        <button
-                            onClick={async () => {
-                                if (confirm("Are you sure you want to delete logs older than 30 days? This cannot be undone.")) {
-                                    try {
-                                        const { archiveOldLogs } = await import("@/lib/api");
-                                        const count = await archiveOldLogs(30);
-                                        toast(`Archived ${count} old log entries.`, "success");
-                                    } catch (e: any) {
-                                        toast("Error archiving logs: " + e.message, "error");
-                                    }
-                                }
-                            }}
-                            className="px-6 py-2 bg-red-500/20 hover:bg-red-500/40 text-red-400 border border-red-500/50 rounded-lg font-bold transition-all"
-                        >
-                            Archive Logs
-                        </button>
-                    </div>
-                </div>
+                <section className="mt-8 border-t border-white/10 pt-6">
+                    <h2 className="text-lg font-semibold">Activity history</h2>
+                    <p className="mt-2 text-sm text-slate-300">Audit records are retained. Directory maintenance never erases this history.</p>
+                    <Link className="mt-3 inline-flex min-h-11 items-center text-blue-300 underline" href="~/logs">View activity log</Link>
+                </section>
 
                 <div className="mt-8 flex justify-end">
                     <button

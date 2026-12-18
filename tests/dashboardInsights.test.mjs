@@ -76,7 +76,7 @@ test('attentionItems flags live attendance, open feedback and approvals', () => 
         items.map((i) => i.kind).sort(),
         ['approval', 'attendance', 'feedback']
     );
-    assert.ok(items.every((i) => i.href.startsWith('/admin/')), 'every item resolves to an admin page');
+    assert.ok(items.every((i) => i.href.startsWith('~/')), 'every item resolves to an admin page');
 });
 
 test('attentionItems is empty for a quiet dashboard', () => {

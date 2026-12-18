@@ -2,39 +2,34 @@
 
 import { useState, useEffect, useRef } from "react";
 import { Bell, Check, X, Loader2, Users } from "lucide-react";
-import { useAuth } from "@/lib/auth";
-import { subscribeToMyInvitations, respondToInvitation } from "@/lib/api";
+import { subscribeToMyInvitations, respondToInvitation } from "@/services/invitations";
 import { TeamInvitation } from "@/types";
 import { useToast } from "@/components/ui/Toast";
 
-export default function NotificationBell() {
-    const { user, profile } = useAuth();
+export default function NotificationBell({ uid }: { uid: string }) {
     const [invitations, setInvitations] = useState<TeamInvitation[]>([]);
     const [open, setOpen] = useState(false);
     const [responding, setResponding] = useState<string | null>(null);
     const toast = useToast();
+    const bellRef = useRef<HTMLButtonElement>(null);
     const dropdownRef = useRef<HTMLDivElement>(null);
 
-    // Only show for public users (not admins)
-    useEffect(() => {
-        if (!user || profile) return;
-
-        const unsub = subscribeToMyInvitations(user.uid, (data) => {
-            setInvitations(data);
-        });
-
-        return () => unsub();
-    }, [user, profile]);
+    // The navbar mounts this only after resolving a student account.
+    useEffect(() => subscribeToMyInvitations(uid, setInvitations), [uid]);
 
     // Close dropdown on outside click or Escape
     useEffect(() => {
+        if (!open) return;
         const handleClickOutside = (e: MouseEvent) => {
             if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
                 setOpen(false);
             }
         };
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === "Escape") setOpen(false);
+            if (e.key === "Escape") {
+                setOpen(false);
+                bellRef.current?.focus();
+            }
         };
         document.addEventListener("mousedown", handleClickOutside);
         document.addEventListener("keydown", handleKeyDown);
@@ -42,7 +37,7 @@ export default function NotificationBell() {
             document.removeEventListener("mousedown", handleClickOutside);
             document.removeEventListener("keydown", handleKeyDown);
         };
-    }, []);
+    }, [open]);
 
     const handleRespond = async (invitationId: string, response: 'accepted' | 'rejected') => {
         setResponding(invitationId);
@@ -57,21 +52,21 @@ export default function NotificationBell() {
         }
     };
 
-    // Don't render anything if not a public user
-    if (!user || profile) return null;
-
     return (
-        <div ref={dropdownRef} className="relative">
+        <div ref={dropdownRef} className="sm:relative" onBlur={(event) => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        }}>
             {/* Bell Button */}
             <button
+                ref={bellRef}
                 onClick={() => setOpen(!open)}
                 aria-expanded={open}
                 aria-label={`Notifications${invitations.length ? ` (${invitations.length} pending)` : ""}`}
-                className="relative p-2 rounded-full hover:bg-white/10 transition-colors text-gray-400 hover:text-white"
+                className="relative grid size-11 place-items-center rounded-full hover:bg-white/10 transition-colors text-gray-400 hover:text-white"
             >
                 <Bell size={20} />
                 {invitations.length > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 w-5 h-5 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center animate-pulse shadow-lg shadow-red-500/50">
+                    <span className="absolute -top-0.5 -right-0.5 w-5 h-5 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">
                         {invitations.length}
                     </span>
                 )}
@@ -79,7 +74,7 @@ export default function NotificationBell() {
 
             {/* Dropdown */}
             {open && (
-                <div className="absolute top-[calc(100%+12px)] right-0 w-80 md:w-96 bg-[#0a0a0a] border border-white/10 rounded-2xl shadow-2xl overflow-hidden z-[100] animate-in slide-in-from-top-2 duration-200">
+                <div className="absolute top-[calc(100%+12px)] right-0 w-full sm:w-96 max-h-[calc(100dvh-6rem)] [overflow-wrap:anywhere] bg-[#0a0a0a] border border-white/10 rounded-2xl shadow-2xl overflow-y-auto z-[100] animate-in slide-in-from-top-2 duration-200">
                     <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
                         <h3 className="font-bold text-white text-sm">Team Invitations</h3>
                         {invitations.length > 0 && (
@@ -110,11 +105,11 @@ export default function NotificationBell() {
                                             </p>
 
                                             {/* Action Buttons */}
-                                            <div className="flex gap-2 mt-3">
+                                            <div className="flex flex-wrap gap-2 mt-3">
                                                 <button
                                                     onClick={() => handleRespond(inv.id, 'accepted')}
                                                     disabled={responding === inv.id}
-                                                    className="flex items-center gap-1.5 px-4 py-1.5 bg-green-600 hover:bg-green-500 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50"
+                                                    className="flex items-center gap-1.5 px-3 py-2 bg-green-700 hover:bg-green-800 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50"
                                                 >
                                                     {responding === inv.id ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
                                                     Accept
@@ -122,7 +117,7 @@ export default function NotificationBell() {
                                                 <button
                                                     onClick={() => handleRespond(inv.id, 'rejected')}
                                                     disabled={responding === inv.id}
-                                                    className="flex items-center gap-1.5 px-4 py-1.5 bg-white/5 hover:bg-red-500/20 text-gray-400 hover:text-red-400 text-xs font-bold rounded-lg border border-white/10 transition-colors disabled:opacity-50"
+                                                    className="flex items-center gap-1.5 px-3 py-2 bg-white/5 hover:bg-red-500/20 text-gray-400 hover:text-red-400 text-xs font-bold rounded-lg border border-white/10 transition-colors disabled:opacity-50"
                                                 >
                                                     <X size={12} />
                                                     Decline

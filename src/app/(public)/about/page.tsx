@@ -1,8 +1,9 @@
+import { projectTeamCard } from '@/services/teamProjection';
 import { Metadata } from 'next';
 import AboutClient from './AboutClient';
 import { getAdminFirestore } from '@/lib/firebaseAdmin';
 import { AdminProfile } from '@/types';
-import { ClubRole, withBuiltIns, EX_CORE_ROLE } from '@/lib/roles';
+import { ClubRole, withBuiltIns } from '@/lib/roles';
 
 export const metadata: Metadata = {
     title: 'Team & About',
@@ -18,18 +19,14 @@ export default async function AboutPage() {
     let roles: ClubRole[] = withBuiltIns([]);
     try {
         const db = getAdminFirestore();
-        const roleSnap = await db.collection('club_roles').get();
-        roles = withBuiltIns(roleSnap.docs.map(d => ({ id: d.id, ...d.data() } as ClubRole)));
-        const snap = await db.collection('admins').where('status', '==', 'active').get();
-        team = snap.docs
-            .map(d => d.data() as AdminProfile)
-            // exCoreAt marks hand-offs; the fixed Ex-Core role covers accounts
-            // that signed up as Ex-Core without ever joining the active team.
-            .filter(u => u.role !== 'pending' && u.role !== EX_CORE_ROLE.id && !u.exCoreAt)
-            .map(({ uid, email, role, status, displayName, photoURL, socials }) =>
-                ({ uid, email, role, status, createdAt: null, displayName, photoURL, socials }));
-    } catch (error) {
-        console.error('Failed to load team:', error);
+        const [rolesResult, teamResult] = await Promise.allSettled([
+            db.collection('club_roles').select('label','rank','limit').get(),
+            db.collection('admins').where('status','==','active').select('role','status','createdAt','approvedAt','exCoreAt','photoURL','displayName','socials').get(),
+        ]);
+        if (rolesResult.status === 'fulfilled') roles = withBuiltIns(rolesResult.value.docs.map(d => ({...d.data(),id:d.id} as ClubRole)));
+        if (teamResult.status === 'fulfilled') team = teamResult.value.docs.map((d,i)=>projectTeamCard(d.data(),i)).filter(m=>m!==null);
+    } catch {
+        console.error('Team directory unavailable');
     }
     return <AboutClient team={team} roles={roles} />;
 }

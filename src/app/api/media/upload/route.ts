@@ -1,8 +1,11 @@
+import { compressVideo } from "@/lib/videoCompress";
+import { optimizeImage } from "@/lib/mediaImages";
+import { MediaUploadError, readMediaForm, sniffMediaUpload } from '@/lib/mediaUploadServer';
 import { NextResponse } from 'next/server';
 import { getAdminContext, hasPermission, unauthorized, forbidden, logServerActivity } from '@/lib/serverAuthz';
 import {
-    getStorageConfig, sniffMedia, validateKey, uploadObject, losslesslyOptimize,
-    MAX_GALLERY_UPLOAD_BYTES, extFor,
+    getStorageConfig, validateKey, uploadObject, MAX_GALLERY_UPLOAD_BYTES,
+    extFor,
 } from '@/lib/objectStorage';
 import { generateVideoThumbnail } from '@/lib/videoThumbnail';
 
@@ -17,6 +20,8 @@ const ALLOWED_PATHS = [
     'event-covers',
     'event-images',
     'resources',
+    'resources/pdfs',
+    'resources/images',
     'resource-thumbnails',
 ] as const;
 
@@ -60,17 +65,11 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Object storage is not configured. Set the B2_* environment variables (B2_S3_ENDPOINT, B2_REGION, B2_BUCKET_NAME, B2_APPLICATION_KEY_ID, B2_APPLICATION_KEY) and restart the server.' }, { status: 503 });
         }
 
-        const data = await request.formData();
-        const file = data.get('file');
-        const path = typeof data.get('path') === 'string' ? (data.get('path') as string) : '';
+        const { file, value: path } = await readMediaForm(request, 'path');
 
         // Ex-Core members may only upload to profiles/avatars (their own profile picture).
         if (isExCore && path !== 'profiles' && path !== 'avatars') {
             return NextResponse.json({ error: 'Ex-Core accounts may only upload to profiles/avatars.' }, { status: 403 });
-        }
-
-        if (!(file instanceof File)) {
-            return NextResponse.json({ error: 'No file provided' }, { status: 400 });
         }
 
         // Validate namespace
@@ -80,22 +79,25 @@ export async function POST(request: Request) {
             }, { status: 400 });
         }
 
-        // Validate file size (25MB limit)
-        const MAX_UPLOAD_BYTES = MAX_GALLERY_UPLOAD_BYTES;
-        if (file.size === 0 || file.size > MAX_UPLOAD_BYTES) {
-            return NextResponse.json({ error: `File must be between 1 byte and 25 MB. Maximum size is ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)} MB.` }, { status: 400 });
-        }
-
         // Read and sniff real content — never trust the browser-provided type.
         const bytes = await file.arrayBuffer();
         const buf = Buffer.from(bytes);
-        const sniffed = sniffMedia(buf, file.type);
+        const sniffed = await sniffMediaUpload(buf);
         if (!sniffed) {
             return NextResponse.json({ error: 'Unsupported file content (jpg/png/gif/webp/avif/mp4/webm/pdf only).' }, { status: 400 });
         }
 
-        // Lossless recompression where beneficial (same pipeline as gallery).
-        const optimized = await losslesslyOptimize(buf, sniffed.contentType);
+        const imageOnly = ['profiles', 'avatars', 'team_profiles', 'resource-thumbnails', 'resources/images'].includes(path);
+        if ((imageOnly && sniffed.type !== 'image') || (path === 'resources/pdfs' && sniffed.type !== 'pdf')) {
+            return NextResponse.json({ error: 'File type is not allowed for this upload path.' }, { status: 400 });
+        }
+
+        const video = sniffed.type === 'video' ? await compressVideo(buf, sniffed.contentType, false) : null;
+        const normalized = video?.data?.length && video.data.length <= MAX_GALLERY_UPLOAD_BYTES;
+        const optimized = sniffed.type === 'image'
+            ? await optimizeImage(buf, path)
+            : normalized && video?.data ? { data: video.data, contentType: video.contentType }
+            : { data: buf, contentType: sniffed.contentType };
 
         // Server-generated, traversal-proof object key: {path}/{uuid}-{safeName}{ext}
         const safeName = sanitizeFilename(file.name.replace(/\.[^.]+$/, ''));
@@ -105,6 +107,8 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Generated object key failed validation.' }, { status: 500 });
         }
 
+        // Publish the primary first so a failed write cannot orphan a poster.
+        await uploadObject(config, key, optimized.data, optimized.contentType);
         let videoThumbnailKey: string | undefined;
         if (sniffed.type === 'video') {
             try {
@@ -116,24 +120,22 @@ export async function POST(request: Request) {
                         videoThumbnailKey = thumbKey;
                     }
                 }
-            } catch (err) {
+            } catch {
                 // Thumbnail generation is best-effort; the video itself still uploads.
-                console.warn('Video thumbnail generation skipped:', err);
+                console.warn('Video thumbnail generation skipped.');
             }
         }
-
-        // Upload to B2
-        await uploadObject(config, key, optimized.data, optimized.contentType);
 
         await logServerActivity(ctx.uid, ctx.name, 'Uploaded media', { namespace: path, contentType: optimized.contentType, key });
 
         // Return protected delivery URL
         const mediaUrl = `/api/gallery/media?key=${encodeURIComponent(key)}`;
 
-        return NextResponse.json({ url: mediaUrl, key, ...(videoThumbnailKey ? { thumbnailKey: videoThumbnailKey } : {}) }, { status: 200 });
+        return NextResponse.json({ url: mediaUrl, key, ...(video ? {processingStatus: normalized && videoThumbnailKey ? 'done' : 'partial'} : {}), ...(videoThumbnailKey ? { thumbnailKey: videoThumbnailKey } : {}) }, { status: 200 });
 
-    } catch (error: any) {
-        console.error('Media upload failed:', error);
-        return NextResponse.json({ error: error?.message || 'Upload failed' }, { status: 500 });
+    } catch (error) {
+        if (error instanceof MediaUploadError) return NextResponse.json({ error: error.message }, { status: error.status });
+        console.error('Media upload failed.');
+        return NextResponse.json({ error: 'Upload failed. Please try again.' }, { status: 500 });
     }
 }

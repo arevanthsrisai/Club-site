@@ -8,10 +8,10 @@
  * answers and duplicates on submit, so nothing here can be bypassed by
  * calling the API directly.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { subscribeToForm, submitFormAnswers, ApiError } from "@/services/forms";
+import { formAccess, type MyResponse, subscribeToForm, submitFormAnswers, ApiError } from "@/services/forms";
 import { computeAvailability, AVAILABILITY_MESSAGE, validateSubmission } from "@/lib/forms";
 import { useAuth } from "@/lib/auth";
 import FormRenderer, { type RendererValues } from "@/components/forms/FormRenderer";
@@ -27,7 +27,14 @@ type Phase = "loading" | "unavailable" | "ready" | "submitting" | "success" | "e
 export default function PublicFormPage() {
     const params = useParams<{ id: string }>();
     const formId = params?.id as string;
-    const { user } = useAuth();
+    const { user, loading } = useAuth();
+    const submitting=useRef(false);
+    const requestId=useRef("");
+    const [mine,setMine]=useState<MyResponse[]>([]);
+    const [editing,setEditing]=useState<MyResponse|null>(null);
+    const [accessError,setAccessError]=useState("");
+    const [now,setNow]=useState(()=>new Date());
+    useEffect(()=>{const timer=setInterval(()=>setNow(new Date()),10000);return ()=>clearInterval(timer);},[]);
 
     const [form, setForm] = useState<Form | null>(null);
     const [missing, setMissing] = useState(false);
@@ -37,21 +44,34 @@ export default function PublicFormPage() {
     const [globalError, setGlobalError] = useState("");
 
     useEffect(() => {
-        if (!formId) return;
-        const unsub = subscribeToForm(
-            formId,
-            (data, gone) => {
-                setForm(data);
-                setMissing(gone || !data);
-                setPhase(prev => (prev === "loading" ? "ready" : prev));
-            },
-            () => { setPhase(prev => (prev === "loading" ? "unavailable" : prev)); }
-        );
-        return () => unsub();
-    }, [formId]);
-
-    const availability = useMemo(() => (form ? computeAvailability(form) : "draft"), [form]);
+        if (!formId || loading) return;
+        let revision=0;
+        let loadedVersion=0;
+        const unsub = subscribeToForm(formId,async (data,gone)=>{
+            const ticket=++revision;
+            if (!data || gone) {setMissing(true);setPhase("unavailable");return;}
+            if (loadedVersion===data.version) {
+                setForm(prev=>prev ? {...prev,submissionCount:data.submissionCount} : prev);
+                return;
+            }
+            if (loadedVersion) {setAccessError("This form changed. Reload before continuing.");return;}
+            try {
+                const loaded=(data.restricted || (data.allowEditing && user)) ? await formAccess(data) : {...data,responses:[]};
+                if (ticket!==revision) return;
+                loadedVersion=loaded.version;
+                setMine(loaded.responses ?? []);
+                setForm(loaded);setAccessError("");setMissing(false);
+                setValues(Object.fromEntries(loaded.fields.filter(f=>f.defaultValue!=null).map(f=>[f.id,f.defaultValue!])));
+                setPhase("ready");
+            } catch (error) {
+                if(ticket===revision){setAccessError(error instanceof Error ? error.message : "Cannot open form.");setPhase("unavailable");}
+            }
+        },()=>{setMissing(true);setPhase("unavailable");});
+        return ()=>{revision++;unsub();};
+    }, [formId, loading, user]);
+    const availability = form ? computeAvailability(form,now) : "draft";
     const open = availability === "open";
+    const questions=editing?.fields ?? form?.fields ?? [];
 
     const setField = (fieldId: string, value: string | number | boolean | string[]) => {
         setValues(prev => ({ ...prev, [fieldId]: value }));
@@ -60,16 +80,16 @@ export default function PublicFormPage() {
 
     const blurField = (fieldId: string) => {
         if (!form) return;
-        const field = form.fields.find(f => f.id === fieldId);
+        const field = questions.find(f => f.id === fieldId);
         if (!field?.required) return;
-        const errs = validateSubmission({ fields: [field] }, { [fieldId]: values[fieldId] });
+        const errs = validateSubmission({fields:questions},values);
         setErrors(prev => ({ ...prev, [fieldId]: errs[fieldId] ?? "" }));
     };
 
     const handleSubmit = async (e?: React.FormEvent) => {
         e?.preventDefault();
-        if (!form) return;
-        const fieldErrors = validateSubmission(form, values);
+        if (!form || submitting.current || phase!=="ready") return;
+        const fieldErrors = validateSubmission({fields:questions}, values);
         const clean: Record<string, string> = {};
         for (const [k, v] of Object.entries(fieldErrors)) if (v) clean[k] = v;
         setErrors(clean);
@@ -80,11 +100,13 @@ export default function PublicFormPage() {
         setGlobalError("");
         setPhase("submitting");
         try {
-            await submitFormAnswers(formId, values);
+            submitting.current=true;
+            requestId.current ||= crypto.randomUUID();
+            await submitFormAnswers(formId, values,{requestId:requestId.current,version:form.version,editId:editing?.id ?? null,signedIn:!!user});
             setPhase("success");
         } catch (err) {
             if (err instanceof ApiError) {
-                if (err.code === "ALREADY_SUBMITTED") { setPhase("success"); return; }
+
                 const typed = (err as ApiError & { fieldErrors?: Record<string, string> }).fieldErrors;
                 if (typed) {
                     setErrors(typed);
@@ -97,7 +119,7 @@ export default function PublicFormPage() {
                 setGlobalError("Something went wrong. Please try again.");
             }
             setPhase("ready");
-        }
+        } finally { submitting.current=false; }
     };
 
     if (phase === "loading") return (
@@ -107,6 +129,7 @@ export default function PublicFormPage() {
         </div>
     );
 
+    if (accessError) return <div className="px-6 py-32 text-center text-white" role="alert">{accessError} <Link href="/forms" className="underline">All forms</Link></div>;
     if (missing || !form) return (
         <div className="min-h-[60vh] flex flex-col items-center justify-center gap-4 text-center px-4">
             <ClipboardList size={40} className="text-gray-500" aria-hidden="true" />
@@ -123,8 +146,9 @@ export default function PublicFormPage() {
             <CheckCircle2 size={56} className="text-green-500" aria-hidden="true" />
             <h1 className="text-2xl font-bold text-white">Response received!</h1>
             <p className="text-sm text-gray-400 max-w-md">
-                Thanks — your submission has been recorded. You can safely close this page.
+                {form.confirmationMessage || "Thanks — your submission has been recorded."}
             </p>
+            {(form.allowMultiple || form.allowEditing) && <button className="text-blue-300 underline" onClick={()=>window.location.reload()}>{form.allowMultiple?"Submit another response":"Return to edit"}</button>}
             <Link href="/forms" className="rounded-full bg-blue-500/20 border border-blue-500/40 px-5 py-2 text-sm font-semibold text-blue-300 hover:bg-blue-500/30 transition-colors">
                 Back to forms
             </Link>
@@ -164,8 +188,14 @@ export default function PublicFormPage() {
 
                         <div className="h-px bg-white/10 my-6" />
 
+                        {mine.length>0 && <label className="block text-gray-300 mb-5">Your responses
+                            <select className="block w-full rounded-xl p-3 bg-gray-900" value={editing?.id ?? ""} onChange={e=>{
+                                const row=mine.find(s=>s.id===e.target.value) ?? null;
+                                setEditing(row);setValues(row?.answers ?? {});setErrors({});setGlobalError("");requestId.current="";
+                            }}><option value="">New response</option>{mine.map(s=><option key={s.id} value={s.id}>Edit · {new Date(s.submittedAt).toLocaleString()}</option>)}</select></label>}
+                        {!editing && form.submissionLimit && form.submissionCount>=form.submissionLimit && <p role="status" className="text-amber-300">Submission limit reached.</p>}
                         <FormRenderer
-                            form={form}
+                            form={{fields:questions,id:formId}}
                             values={values}
                             errors={errors}
                             onValueChange={setField}
@@ -186,10 +216,10 @@ export default function PublicFormPage() {
                             disabled={phase !== "ready"}
                         >
                             <Send size={16} aria-hidden="true" />
-                            {phase === "submitting" ? "Submitting…" : "Submit response"}
+                            {phase === "submitting" ? "Submitting…" : editing?"Update response":"Submit response"}
                         </button>
                         {!user && (
-                            <p className="mt-3 text-center text-xs text-gray-500">Submit while signed in to keep your answers linked to your account.</p>
+                            <p className="mt-3 text-center text-xs text-gray-500">{form.allowMultiple ? "Sign in to link responses to your account." : "Sign in before submitting. One response per account."}</p>
                         )}
                     </form>
                 </div>

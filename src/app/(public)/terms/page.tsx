@@ -1,11 +1,9 @@
-"use client";
-
 export default function TermsPage() {
     return (
-        <div className="min-h-screen bg-[#0a0a0a] pt-32 pb-20 px-6">
-            <div className="max-w-4xl mx-auto">
+        <div className="min-h-screen pt-28 md:pt-36 pb-20 px-5">
+            <div className="max-w-[72ch] mx-auto">
                 <div className="mb-12">
-                    <h1 className="text-4xl md:text-5xl font-bold text-white mb-4">Terms of Service</h1>
+                    <h1 className="text-3xl md:text-5xl font-bold tracking-tight text-white mb-4">Terms of Service</h1>
                     <p className="text-gray-400">Last Updated: December 2024</p>
                 </div>
 

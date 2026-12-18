@@ -2,7 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element */
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/admin/Workspace";
 import {
     AlertTriangle, Copy, Eye, Images, Loader2,
     RefreshCw, Search, Trash2, Upload, X,
@@ -516,7 +516,7 @@ export default function ImageStashPage() {
 
             <p className="mt-8 text-xs text-gray-500">
                 Need an image on an alumni profile? Use{" "}
-                <Link href="/admin/alumni" className="text-blue-400 hover:text-blue-300 underline underline-offset-2">
+                <Link href="~/alumni" className="text-blue-400 hover:text-blue-300 underline underline-offset-2">
                     Alumni Management
                 </Link>{" "}
                 — uploads there land in this same stash automatically.
@@ -623,7 +623,7 @@ export default function ImageStashPage() {
                         </ul>
                         <div className="p-4 border-t border-white/10 flex justify-between items-center gap-3">
                             {blocked.references.some(reference => reference.collection === "alumni") ? (
-                                <Link href="/admin/alumni" className="text-xs text-blue-400 hover:text-blue-300">
+                                <Link href="~/alumni" className="text-xs text-blue-400 hover:text-blue-300">
                                     Open Alumni Management
                                 </Link>
                             ) : <span />}

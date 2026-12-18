@@ -31,7 +31,7 @@ export interface AttentionItem {
     /** Stable React key. */
     id: string;
     title: string;
-    /** Where the item is resolved, e.g. "/admin/forms" or "/admin/admins". */
+    /** Where the item is resolved, e.g. "~/forms" or "~/admins". */
     href: string;
 }
 
@@ -99,7 +99,7 @@ export function attentionItems(
                 kind: "attendance",
                 id: `attendance-${event.id}`,
                 title: `Attendance is live for “${event.title}” — check in students from the Forms tab`,
-                href: "/admin/forms",
+                href: "~/forms",
             });
         }
         if (event.isFeedbackOpen) {
@@ -107,7 +107,7 @@ export function attentionItems(
                 kind: "feedback",
                 id: `feedback-${event.id}`,
                 title: `Feedback collection is open for “${event.title}”`,
-                href: "/admin/forms",
+                href: "~/forms",
             });
         }
     }
@@ -116,9 +116,8 @@ export function attentionItems(
             kind: "approval",
             id: `approval-${pending.uid}`,
             title: `Access request from ${pending.email || "a new admin"} is awaiting approval`,
-            href: "/admin/admins",
+            href: "~/admins",
         });
     }
     return items;
 }
-

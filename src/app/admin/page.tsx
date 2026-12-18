@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import Link, {useAccess} from "@/components/admin/Workspace";
+import RecentWork from "@/components/admin/RecentWork";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/components/ui/Toast";
 import { getAuthHeaders } from "@/lib/authHeaders";
@@ -40,6 +41,9 @@ import {
  * Firestore rules already allow admins; no extra privileges and no mutations.
  */
 export default function AdminDashboard() {
+    const {isCTO,permissions}=useAccess();
+    const inbox = isCTO || permissions.includes('messages.manage');
+    const students = isCTO || permissions.includes('students.view');
     const [events, setEvents] = useState<Event[] | null>(null);
     const [eventsError, setEventsError] = useState(false);
     const [pendingRegs, setPendingRegs] = useState<PendingRegistration[] | null>(null);
@@ -52,12 +56,12 @@ export default function AdminDashboard() {
                 (list) => { setEvents(list); setEventsError(false); },
                 () => { setEventsError(true); setEvents(null); }
             ),
-            subscribeToPendingRegistrations((list) => setPendingRegs(list)),
-            subscribeToTotalUsers((count) => setUserCount(count)),
-            subscribeToMessages((list) => setMessages(list)),
+            isCTO ? subscribeToPendingRegistrations((list) => setPendingRegs(list)) : () => {},
+            students ? subscribeToTotalUsers((count) => setUserCount(count)) : () => {},
+            inbox ? subscribeToMessages((list) => setMessages(list)) : () => {},
         ];
         return () => unsubs.forEach((unsub) => unsub());
-    }, []);
+    }, [inbox,students,isCTO]);
 
     const summary = useMemo<EventsSummary | null>(
         () => (events ? summarizeEvents(events) : null),
@@ -72,15 +76,15 @@ export default function AdminDashboard() {
     const upcoming = useMemo(() => (events ? upcomingEvents(events) : []), [events]);
 
     return (
-        <div className="space-y-8">
+        <div className="space-y-5 tabular-nums sm:space-y-6">
             <PageHeader
                 title="Dashboard"
                 icon={<LayoutDashboard size={26} />}
-                subtitle="Live overview of the club — every metric tracks the same collections you manage."
+                subtitle="Club activity, upcoming events and requests that need your attention."
                 actions={
                     <Link
-                        href="/admin/events/new"
-                        className="hidden sm:flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded-lg font-semibold text-sm transition-colors focus-visible:ring-2 focus-visible:ring-blue-400"
+                        href="~/events/new"
+                        className="btn btn-md btn-primary"
                     >
                         <Plus size={16} aria-hidden="true" /> New Event
                     </Link>
@@ -94,17 +98,18 @@ export default function AdminDashboard() {
                 messages={messages}
             />
 
-            <BirthdayEmailsCard />
+            {isCTO && <BirthdayEmailsCard />}
 
-            <ActionQueue items={queue} ready={!!events && !!pendingRegs} />
+            {isCTO && <ActionQueue items={queue} ready={!!events && !!pendingRegs} />}
+            <RecentWork/>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
                 <UpcomingEventsPanel
                     events={upcoming}
                     loading={events === null}
                     hasError={eventsError}
                 />
-                <MessagesPanel messages={messages} />
+                {inbox && <MessagesPanel messages={messages} />}
             </div>
 
             <ResourcePanel />
@@ -137,7 +142,7 @@ function MetricCard({
     return (
         <Link
             href={href}
-            className="group p-5 rounded-2xl border border-white/10 bg-white/5 hover:bg-white/10 hover:border-white/20 transition-all focus-visible:ring-2 focus-visible:ring-blue-400 outline-none"
+            className="group surface p-4 sm:p-5 hover:bg-white/10 hover:border-blue-400/40 transition-colors focus-visible:ring-2 focus-visible:ring-blue-400 outline-none"
             aria-label={`${title}: ${loading ? "loading" : value ?? 0}`}
         >
             <div className="flex items-center justify-between mb-3">
@@ -179,9 +184,9 @@ function MetricRow({
             .join(" · ");
 
     return (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4" aria-label="Club summary">
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4" role="group" aria-label="Club summary">
             <MetricCard
-                href="/admin/events"
+                href="~/events"
                 title="Events"
                 icon={<CalendarCheck size={20} />}
                 color="blue"
@@ -190,7 +195,7 @@ function MetricRow({
                 note={events ? (eventParts(events) || "no events yet") : undefined}
             />
             <MetricCard
-                href="/admin/students"
+                href="~/students"
                 title="Registered Students"
                 icon={<Globe size={20} />}
                 color="yellow"
@@ -199,7 +204,7 @@ function MetricRow({
                 note="site accounts"
             />
             <MetricCard
-                href="/admin/admins"
+                href="~/admins"
                 title="Access Requests"
                 icon={<Inbox size={20} />}
                 color={pendingCount && pendingCount > 0 ? "amber" : "blue"}
@@ -208,7 +213,7 @@ function MetricRow({
                 note={pendingCount && pendingCount > 0 ? "approvals needed" : "inbox clear"}
             />
             <MetricCard
-                href="/admin/messages"
+                href="~/messages"
                 title="Unanswered"
                 icon={<MessageSquare size={20} />}
                 color={unresolvedCount && unresolvedCount > 0 ? "amber" : "blue"}
@@ -224,8 +229,8 @@ function MetricRow({
 
 function ActionQueue({ items, ready }: { items: AttentionItem[]; ready: boolean }) {
     return (
-        <section aria-labelledby="todo-heading" className="rounded-2xl border border-white/10 bg-white/5 p-5">
-            <h2 id="todo-heading" className="text-sm font-bold uppercase tracking-wider text-gray-500 mb-4 flex items-center gap-2">
+        <section aria-labelledby="todo-heading" className="surface min-w-0 p-4 sm:p-5">
+            <h2 id="todo-heading" className="text-base font-semibold text-slate-100 mb-4 flex items-center gap-2">
                 <ScanSearch size={16} className={items.length ? "text-amber-400" : "text-blue-400"} aria-hidden="true" />
                 To Do Now
             </h2>
@@ -295,12 +300,12 @@ function UpcomingEventsPanel({
     }, [eventsKey, hasError]);
 
     return (
-        <section aria-labelledby="upcoming-heading" className="lg:col-span-2 rounded-2xl border border-white/10 bg-white/5 p-5">
-            <div className="flex items-center justify-between mb-4">
-                <h2 id="upcoming-heading" className="text-sm font-bold uppercase tracking-wider text-gray-500 flex items-center gap-2">
+        <section aria-labelledby="upcoming-heading" className="xl:col-span-2 surface min-w-0 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <h2 id="upcoming-heading" className="text-base font-semibold text-slate-100 flex items-center gap-2">
                     <CalendarCheck size={16} className="text-blue-400" aria-hidden="true" /> Upcoming &amp; Live
                 </h2>
-                <Link href="/admin/events" className="text-xs text-gray-400 hover:text-white transition-colors">
+                <Link href="~/events" className="text-sm text-blue-300 hover:text-white transition-colors py-1">
                     All events →
                 </Link>
             </div>
@@ -323,11 +328,11 @@ function UpcomingEventsPanel({
                     {events.map((event) => (
                         <li key={event.id} className="py-3 first:pt-0 last:pb-0">
                             <Link
-                                href="/admin/forms"
-                                className="group flex items-center gap-3 focus-visible:ring-2 focus-visible:ring-blue-400 outline-none rounded-lg"
+                                href="~/forms"
+                                className="group flex flex-wrap items-center gap-3 focus-visible:ring-2 focus-visible:ring-blue-400 outline-none rounded-lg"
                             >
-                                <span className="min-w-0 flex-1">
-                                    <span className="block text-sm font-semibold text-gray-100 truncate">{event.title}</span>
+                                <span className="min-w-0 basis-36 grow">
+                                    <span className="block text-sm font-semibold text-gray-100 line-clamp-2">{event.title}</span>
                                     <span className="block text-xs text-gray-500 mt-0.5">
                                         {formatEventDate(event.date)}
                                         {event.venue ? ` · ${event.venue}` : ""}
@@ -385,8 +390,8 @@ function Badge({ data }: { data: { label: string; cls: string } }) {
 function EngagementPanel({ events, loading }: { events: Event[] | null; loading: boolean }) {
     const summary = events ? summarizeEvents(events) : null;
     return (
-        <section aria-labelledby="pulse-heading" className="rounded-2xl border border-white/10 bg-white/5 p-5">
-            <h2 id="pulse-heading" className="text-sm font-bold uppercase tracking-wider text-gray-500 mb-4 flex items-center gap-2">
+        <section aria-labelledby="pulse-heading" className="surface min-w-0 p-4 sm:p-5">
+            <h2 id="pulse-heading" className="text-base font-semibold text-slate-100 mb-4 flex items-center gap-2">
                 <MessageSquare size={16} className="text-blue-400" aria-hidden="true" /> Engagement
             </h2>
             {loading || !summary ? (
@@ -437,12 +442,12 @@ function ResourcePanel() {
     }, [resources]);
 
     return (
-        <section aria-labelledby="resources-heading" className="rounded-2xl border border-white/10 bg-white/5 p-5">
-            <div className="flex items-center justify-between mb-4">
-                <h2 id="resources-heading" className="text-sm font-bold uppercase tracking-wider text-gray-500 flex items-center gap-2">
+        <section aria-labelledby="resources-heading" className="surface min-w-0 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <h2 id="resources-heading" className="text-base font-semibold text-slate-100 flex items-center gap-2">
                     <BookOpen size={16} className="text-blue-400" aria-hidden="true" /> Learning Library
                 </h2>
-                <Link href="/admin/resources" className="text-xs text-gray-400 hover:text-white transition-colors">
+                <Link href="~/resources" className="text-sm text-blue-300 hover:text-white transition-colors py-1">
                     Manage →
                 </Link>
             </div>
@@ -459,10 +464,10 @@ function ResourcePanel() {
                     No learning resources published yet. Add material from the Resources tab.
                 </p>
             ) : (
-                <dl className="grid grid-cols-3 gap-3 text-center">
+                <dl className="grid grid-cols-3 gap-1.5 sm:gap-3 text-center">
                     {byCategory.map(([cat, n]) => (
-                        <div key={cat} className="rounded-xl bg-white/5 border border-white/10 p-3">
-                            <dt className="text-[11px] uppercase tracking-wider text-gray-400 font-semibold">{cat}</dt>
+                        <div key={cat} className="rounded-xl bg-white/5 border border-white/10 px-1 py-3 sm:px-3">
+                            <dt className="text-[11px] uppercase sm:tracking-wider text-gray-400 font-semibold">{cat}</dt>
                             <dd className="text-2xl font-bold text-white mt-1" aria-label={`${n} ${cat} resources`}>{n}</dd>
                         </div>
                     ))}
@@ -590,7 +595,7 @@ function BirthdayEmailsCard() {
             className="rounded-2xl border border-pink-500/30 bg-pink-500/10 p-5"
         >
             <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <Cake size={16} className="text-pink-400" aria-hidden="true" />
                     <h2 id="birthdays-heading" className="text-sm font-bold uppercase tracking-wider text-pink-300">
                         Birthday E-mails
@@ -635,7 +640,7 @@ function BirthdayEmailsCard() {
                             <span className="grid place-items-center w-9 h-9 shrink-0">
                                 <Image
                                     src={person.photoURL}
-                                    alt={person.name}
+                                    alt=""
                                     width={36}
                                     height={36}
                                     className="rounded-full ring-1 ring-inset ring-white/10 object-cover"
@@ -673,9 +678,9 @@ function BirthdayEmailsCard() {
                         onClick={() => toggleAutomatic(!automaticOn)}
                         disabled={!isCTO || savingAutomatic || automatic === null}
                         title={isCTO ? undefined : "Only the CTO can change this"}
-                        className={`relative inline-flex w-9 h-5 shrink-0 rounded-full border p-0.5 transition-colors focus-visible:ring-2 focus-visible:ring-pink-400 disabled:opacity-50 disabled:cursor-not-allowed ${automaticOn ? "bg-pink-600 border-pink-600" : "bg-black/40 border-white/20"}`}
+                        className={`relative inline-flex w-11 h-6 shrink-0 rounded-full border p-0.5 transition-colors focus-visible:ring-2 focus-visible:ring-pink-400 disabled:opacity-50 disabled:cursor-not-allowed ${automaticOn ? "bg-pink-600 border-pink-600" : "bg-black/40 border-white/20"}`}
                     >
-                        <span className={`block w-4 h-4 rounded-full bg-white transition-transform ${automaticOn ? "translate-x-4" : "translate-x-0"}`} aria-hidden="true" />
+                        <span className={`block size-[18px] rounded-full bg-white transition-transform ${automaticOn ? "translate-x-5" : "translate-x-0"}`} aria-hidden="true" />
                     </button>
                     <label id="birthday-auto-label" htmlFor="birthday-auto-switch" className={`text-xs text-gray-300 ${isCTO ? "cursor-pointer" : ""}`}>
                         Send automatically every morning
@@ -725,12 +730,12 @@ function MessagesPanel({ messages }: { messages: ContactMessage[] | null }) {
     const due = messages ? dueReminders(messages as unknown as MessageLike[], now) : [];
 
     return (
-        <section aria-labelledby="inbox-heading" className="rounded-2xl border border-white/10 bg-white/5 p-5">
-            <div className="flex items-center justify-between mb-4">
-                <h2 id="inbox-heading" className="text-sm font-bold uppercase tracking-wider text-gray-500 flex items-center gap-2">
+        <section aria-labelledby="inbox-heading" className="surface min-w-0 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <h2 id="inbox-heading" className="text-base font-semibold text-slate-100 flex items-center gap-2">
                     <Inbox size={16} className="text-blue-400" aria-hidden="true" /> Inbox Pulse
                 </h2>
-                <Link href="/admin/messages" className="text-xs text-gray-400 hover:text-white transition-colors">
+                <Link href="~/messages" className="text-sm text-blue-300 hover:text-white transition-colors py-1">
                     Open Inbox →
                 </Link>
             </div>
@@ -746,12 +751,12 @@ function MessagesPanel({ messages }: { messages: ContactMessage[] | null }) {
             ) : (
                 <>
                     <dl className="grid grid-cols-2 gap-3 text-center mb-4">
-                        <div className="rounded-xl bg-white/5 border border-white/10 p-3">
-                            <dt className="text-[11px] uppercase tracking-wider text-gray-400 font-semibold">Unanswered</dt>
+                        <div className="rounded-xl bg-white/5 border border-white/10 px-1 py-3 sm:px-3">
+                            <dt className="text-[11px] uppercase sm:tracking-wider text-gray-400 font-semibold">Unanswered</dt>
                             <dd className="text-2xl font-bold text-amber-400 mt-1" aria-label={`${summary.unsolved} unanswered messages`}>{summary.unsolved}</dd>
                         </div>
-                        <div className="rounded-xl bg-white/5 border border-white/10 p-3">
-                            <dt className="text-[11px] uppercase tracking-wider text-gray-400 font-semibold">Answered</dt>
+                        <div className="rounded-xl bg-white/5 border border-white/10 px-1 py-3 sm:px-3">
+                            <dt className="text-[11px] uppercase sm:tracking-wider text-gray-400 font-semibold">Answered</dt>
                             <dd className="text-2xl font-bold text-emerald-400 mt-1" aria-label={`${summary.solved} answered messages`}>{summary.solved}</dd>
                         </div>
                     </dl>
@@ -768,11 +773,11 @@ function MessagesPanel({ messages }: { messages: ContactMessage[] | null }) {
                                 {due.slice(0, 4).map((m) => (
                                     <li key={m.id}>
                                         <Link
-                                            href="/admin/messages"
+                                            href="~/messages"
                                             className="flex items-center gap-2 text-xs text-blue-200 hover:text-white transition-colors"
                                         >
                                             <span className="truncate">{m.subject}</span>
-                                            <span className="text-[10px] text-blue-400 shrink-0">from {m.name}</span>
+                                            <span className="text-xs text-blue-300 max-w-[50%] truncate">from {m.name}</span>
                                         </Link>
                                     </li>
                                 ))}

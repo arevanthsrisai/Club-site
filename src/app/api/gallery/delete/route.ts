@@ -1,7 +1,9 @@
+import { galleryPhoto, mobileVideoKey } from "@/lib/mediaVariants";
 import { NextResponse } from "next/server";
 import { verifyAuthToken } from "@/lib/serverAuth";
 import { getAdminContext, hasPermission, logServerActivity } from "@/lib/serverAuthz";
-import { getStorageConfig, deleteObjectPermanent, validateKey } from "@/lib/objectStorage";
+import { isGalleryObjectKey, validateLegacyRootKey } from "@/lib/storageValidation";
+import { getStorageConfig, deleteObjectPermanent } from "@/lib/objectStorage";
 
 /**
  * Deletes a gallery item's stored objects from Backblaze B2. Admin-only
@@ -28,23 +30,22 @@ export async function POST(request: Request) {
 
     const body = await request.json().catch(() => null);
     const primary = typeof body?.key === "string" ? body.key : "";
-    const extras = [
-        typeof body?.thumbnailKey === "string" ? body.thumbnailKey : "",
-        typeof body?.originalKey === "string" ? body.originalKey : "",
-    ].filter(Boolean) as string[];
-
-    if (!primary) {
-        return NextResponse.json({ error: "An object key is required." }, { status: 400 });
+    const extras: unknown[] = [body?.thumbnailKey, body?.originalKey].filter(k => k != null && k !== "");
+    if (!isGalleryObjectKey(primary) && !validateLegacyRootKey(primary)) {
+        return NextResponse.json({ error: "Invalid gallery key." }, { status: 400 });
     }
-    // Every key in this request must be inside our approved namespaces; this
-    // also double-checks extras were not smuggled in as traversal strings.
-    const validKeys = [primary, ...extras];
-    const invalid = validKeys.find((k) => {
-        // Gallery keys that arrived before namespaces existed are UUID-rooted.
-        return !validateKey(k) && !/^[0-9a-f-]{36}-[\w.-]+$/.test(k);
-    });
-    if (invalid) {
-        return NextResponse.json({ error: "Invalid object key." }, { status: 400 });
+    const validKeys = new Set<string>([primary]);
+    for (const variant of galleryPhoto(primary)?.variants ?? []) validKeys.add(variant.key);
+    const mobile = mobileVideoKey(primary);
+    if (mobile) validKeys.add(mobile);
+    const eventFolder = primary.match(/^\/?gallery\/([\w-]+)\//)?.[1];
+    for (const key of extras) {
+        // Flat legacy items may have acquired an event-scoped poster during backfill.
+        if (typeof key !== "string" || !(isGalleryObjectKey(key) || validateLegacyRootKey(key))
+            || (eventFolder && !key.replace(/^\//, "").startsWith(`gallery/${eventFolder}/`))) {
+            return NextResponse.json({ error: "Invalid gallery attachment key." }, { status: 400 });
+        }
+        validKeys.add(key);
     }
 
     try {
@@ -60,12 +61,12 @@ export async function POST(request: Request) {
             }
         }
         await logServerActivity(ctx.uid, ctx.name, "Deleted gallery media", {
-            count: validKeys.length,
+            count: validKeys.size,
             withExtras: extras.length > 0,
         });
         return NextResponse.json({ success: true, ...(failures.length ? { partialFailures: failures } : {}) });
-    } catch (error) {
-        console.error("Gallery delete failed:", error);
+    } catch {
+        console.error("Gallery delete failed.");
         return NextResponse.json({ error: "Deletion from storage failed." }, { status: 500 });
     }
 }

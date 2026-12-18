@@ -1,8 +1,10 @@
 import { db } from "@/lib/firebase";
-import { collection, doc, getDoc, getDocs, addDoc, deleteDoc, updateDoc, query, onSnapshot, setDoc, writeBatch, deleteField } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, query, onSnapshot } from "firebase/firestore";
 import { Event } from "@/types";
-import { deleteFileByUrl } from "./storage";
-import { getEventGallery, deleteFromGallery } from "./gallery";// --- Events API ---
+import { getAuthHeaders } from '@/lib/authHeaders';
+import { executeWorkflowAction } from './eventWorkflows';
+import { isPublished, registrationPhase } from '@/lib/registrationCapacity';
+// --- Events API ---
 
 /**
  * Converts Firestore values (Timestamps with toJSON, nested objects)
@@ -19,7 +21,7 @@ export async function getEvents(): Promise<Event[]> {
     try {
         const q = query(collection(db, "events")); // You might want to order by date here
         const querySnapshot = await getDocs(q);
-        return querySnapshot.docs.map((doc) => ({ id: doc.id, ...fromFirestore(doc.data() as Record<string, unknown>) } as Event));
+        return querySnapshot.docs.map(doc => ({...fromFirestore(doc.data()),id:doc.id} as Event)).filter(e => isPublished(e));
     } catch (error) {
         console.warn("Firebase fetch failed (Events):", error);
         return [];
@@ -30,7 +32,7 @@ export function subscribeToEvents(callback: (events: Event[]) => void, onError?:
     const q = query(collection(db, "events"));
     return onSnapshot(q, (snapshot) => {
         const events = snapshot.docs.map((doc) => ({ id: doc.id, ...fromFirestore(doc.data() as Record<string, unknown>) } as Event));
-        callback(events);
+        callback(events.filter(e => isPublished(e)));
     }, onError);
 }
 
@@ -72,52 +74,32 @@ export async function createEvent(event: Omit<Event, "id">) {
     return payload.eventId;
 }
 
-export async function deleteEvent(id: string) {
-    try {
-        // 1. Fetch Event to get image URL
-        const eventDocRef = doc(db, "events", id);
-        const eventSnap = await getDoc(eventDocRef);
+export async function manageEvent(action: 'delete'|'edit'|'lifecycle'|'list'|'notify', eventId?:string, event?:Partial<Event>, message?:string) {
+    const headers = await getAuthHeaders();
+    if (!headers) throw new Error('Sign in required.');
+    const response = await fetch('/api/admin/events',{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+        body:JSON.stringify({action,eventId,event,message})});
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || 'Event request failed.');
+    return payload as {events:Event[];notified:number};
+}
 
-        if (!eventSnap.exists()) return;
-        const eventData = eventSnap.data() as Event;
+export async function deleteEvent(id:string) {
+    await manageEvent('delete',id);
+}
 
-        // 2. Delete all Gallery items associated with this event
-        // deleteFromGallery also removes each item's file from Storage
-        const galleryImages = await getEventGallery(id);
-        const galleryDeletePromises = galleryImages.map(img => deleteFromGallery(img.id));
-        await Promise.all(galleryDeletePromises);
-
-        // 3. Delete Event Cover Image (Firebase legacy + B2 via the keyed route)
-        if (eventData.image) {
-            await deleteFileByUrl(eventData.image);
-            try {
-                const { getAuthHeaders } = await import("@/lib/authHeaders");
-                const headers = await getAuthHeaders();
-                if (headers) {
-                    await fetch("/api/admin/delete-b2", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json", ...headers },
-                        body: JSON.stringify({ url: eventData.image }),
-                    });
-                }
-            } catch (e) {
-                console.warn("Cover object cleanup skipped:", e);
-            }
-        }
-
-        // 4. Delete Event Document
-        await deleteDoc(eventDocRef);
-    } catch (error) {
-        console.error("Error deleting event:", error);
-        throw error;
-    }
+export function effectiveEvent(event:Event):Event {
+    const now = Date.now();
+    const status = event.status === 'past' || (event.endsAt && now >= event.endsAt) ? 'past' :
+        event.startsAt && now >= event.startsAt ? 'ongoing' : event.status;
+    return {...event,status,registrationStatus:registrationPhase(event,now)};
 }
 
 export async function getEvent(id: string): Promise<Event | null> {
     try {
         const docRef = doc(db, "events", id);
         const docSnap = await getDoc(docRef);
-        if (docSnap.exists()) {
+        if (docSnap.exists() && isPublished(docSnap.data())) {
             return { id: docSnap.id, ...docSnap.data() } as Event;
         }
         return null;
@@ -128,60 +110,15 @@ export async function getEvent(id: string): Promise<Event | null> {
 }
 
 export async function updateEvent(id: string, data: Partial<Event>) {
-    await updateDoc(doc(db, "events", id), data);
+    await manageEvent(data.title !== undefined ? 'edit' : 'lifecycle',id,data);
 }
 
-// --- Attendance ---
-// Attendance sessions are tracked in `attendance_sessions/{sessionId}` with
-// a `event_secrets/{eventId}` doc holding the active session id and code.
-// Each session gets its own code; check-ins are recorded against the
-// active session so history is preserved across restarts.
-
-export async function startAttendance(eventId: string, code: string) {
-    const sessionId = `${eventId}_${Date.now()}`;
-    const now = Date.now();
-    await setDoc(doc(db, "attendance_sessions", sessionId), {
-        id: sessionId,
-        eventId,
-        code,
-        startedAt: now,
-        endedAt: null,
-    });
-    await setDoc(doc(db, "event_secrets", eventId), {
-        code,
-        sessionId,
-        failures: {},
-    });
-    await updateDoc(doc(db, "events", eventId), {
-        attendanceStatus: "active",
-        attendanceSessionId: sessionId,
-        attendanceCode: deleteField(),
-    });
-    return sessionId;
+export async function startAttendance(eventId:string, _legacyCode?:string) {
+    await executeWorkflowAction(eventId,'attendance','restart');
+    return (await getAttendanceCode(eventId)).sessionId;
 }
-
-export async function stopAttendance(eventId: string) {
-    const secretsSnap = await getDoc(doc(db, "event_secrets", eventId));
-    if (!secretsSnap.exists()) {
-        // No active session to stop; just mark event ended if not already.
-        const evSnap = await getDoc(doc(db, "events", eventId));
-        if (evSnap.exists() && evSnap.data()!.attendanceStatus !== "ended") {
-            await updateDoc(doc(db, "events", eventId), { attendanceStatus: "ended" });
-        }
-        return;
-    }
-    const secrets = secretsSnap.data()!;
-    const sessionId = secrets.sessionId;
-
-    const batch = writeBatch(db);
-    // End the active session
-    if (sessionId) {
-        batch.update(doc(db, "attendance_sessions", sessionId), { endedAt: Date.now() });
-    }
-    // Remove the active code so check-ins are blocked
-    batch.delete(doc(db, "event_secrets", eventId));
-    batch.update(doc(db, "events", eventId), { attendanceStatus: "ended", attendanceSessionId: null });
-    await batch.commit();
+export async function stopAttendance(eventId:string) {
+    await executeWorkflowAction(eventId,'attendance','stop');
 }
 
 export async function getAttendanceCode(eventId: string): Promise<{ code: string | null; sessionId: string | null }> {
@@ -194,7 +131,7 @@ export async function getAttendanceCode(eventId: string): Promise<{ code: string
 export function subscribeToEvent(id: string, callback: (event: Event | null) => void) {
     const docRef = doc(db, "events", id);
     return onSnapshot(docRef, (docSnap) => {
-        if (docSnap.exists()) {
+        if (docSnap.exists() && isPublished(docSnap.data())) {
             callback({ id: docSnap.id, ...docSnap.data() } as Event);
         } else {
             callback(null);

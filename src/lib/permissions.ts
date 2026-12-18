@@ -2,12 +2,7 @@
 // Server code resolves a caller's effective permissions through
 // src/lib/serverAuthz.ts using this catalog; the UI only mirrors it.
 //
-// Backward compatibility ("legacy roles"): documents in club_roles written
-// before this catalog existed have no `permissions` array. Those roles keep
-// exactly the authority they had under the previous model — matching the
-// Firestore rules, where any approved admin could read/update users, write
-// events/resources/gallery/settings, but only the CTO could delete accounts,
-// manage team access or edit roles. resolveRolePermissions() encodes that.
+// Legacy role definitions must be reviewed and explicitly granted by the CTO.
 // CTO always holds every permission (protected invariant).
 
 export type PermissionGroupId =
@@ -46,6 +41,22 @@ export const PERMISSIONS: PermissionDef[] = [
         group: "Student account management",
     },
 
+    { id: "messages.manage", label: "Manage messages", description: "Manage messages without changing club roles.", group: "Team, alumni and site settings" },
+    { id: "audit.view", label: "Read activity log", description: "Read activity log without changing club roles.", group: "Admin and role management" },
+    { id: "events.edit", label: "Edit and publish events", description: "Edit and publish events. Does not grant other management actions.", group: "Event management" },
+    { id: "events.delete", label: "Delete events", description: "Delete events. Does not grant other management actions.", group: "Event management" },
+    { id: "events.approve", label: "Review registrations", description: "Review registrations. Does not grant other management actions.", group: "Event management" },
+    { id: "events.attendance", label: "Manage check-ins", description: "Manage check-ins. Does not grant other management actions.", group: "Event management" },
+    { id: "forms.create", label: "Create forms", description: "Create forms. Does not grant other management actions.", group: "Event management" },
+    { id: "forms.edit", label: "Edit and publish forms", description: "Edit and publish forms. Does not grant other management actions.", group: "Event management" },
+    { id: "forms.approve", label: "Review form responses", description: "Review form responses. Does not grant other management actions.", group: "Event management" },
+    { id: "forms.delete", label: "Delete forms and responses", description: "Delete forms and responses. Does not grant other management actions.", group: "Event management" },
+    { id: "forms.view", label: "View forms and responses", description: "View forms and responses. Does not grant other management actions.", group: "Event management" },
+    { id: "events.view", label: "View event operations", description: "View event operations without changing club roles.", group: "Event management" },
+    { id: "events.create", label: "Create events", description: "Create events without changing club roles.", group: "Event management" },
+    { id: "events.export", label: "Export event records", description: "Export event records without changing club roles.", group: "Event management" },
+    { id: "forms.manage", label: "Manage forms", description: "Manage forms without changing club roles.", group: "Event management" },
+    { id: "forms.export", label: "Export responses", description: "Export responses without changing club roles.", group: "Event management" },
     // Event management
     {
         id: "events.manage",
@@ -124,7 +135,7 @@ export function isValidPermissionId(id: unknown): boolean {
 /**
  * Effective permission ids for a role.
  * - CTO → everything (protected system invariant, server-enforced).
- * - Legacy roles without an explicit `permissions` array → the legacy authority set.
+ * - Legacy roles without an explicit `permissions` array → no authority.
  * - Otherwise → the stored set, filtered to known catalog ids (unknown ids are
  *   ignored rather than honored, so a corrupted write can never escalate).
  */
@@ -137,7 +148,7 @@ export function resolveRolePermissions(role: { id: string; permissions?: unknown
         const known = role.permissions.filter(isValidPermissionId);
         return [...new Set(known)];
     }
-    return [...LEGACY_ADMIN_PERMISSION_IDS];
+    return [];
 }
 
 /** PermissionDefs grouped by group, in catalog order. */

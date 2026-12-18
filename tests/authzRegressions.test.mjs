@@ -21,16 +21,22 @@ const nextConfig = read('./next.config.mjs');
 describe('CTO-only routes resolve the caller through serverAuthz', () => {
     for (const [name, source] of [
         ['create-admin', createAdmin],
-        ['delete-admin', deleteAdmin],
+        ['role and revocation', read('./src/app/api/admin/role/route.ts')],
         ['send-email', sendEmail],
     ]) {
         test(`${name} requires an active CTO context`, () => {
             assert.ok(source.includes('getAdminContext(request)'), 'uses the shared authorization layer');
-            assert.ok(source.includes('ctx.isCTO'), 'requires the CTO invariant');
+            assert.ok(source.includes('ctx.isCTO') || source.includes('actor.isCTO'), 'requires the CTO invariant');
             assert.ok(!source.includes("data()?.role !== 'CTO'"), 'does not trust a raw role string');
         });
     }
 
+    test('revocation delegates to the guarded transaction and preserves student identities', () => {
+        assert.match(deleteAdmin, /POST as changeAccess.*role\/route/);
+        assert.match(deleteAdmin, /return changeAccess\(new Request/);
+        assert.match(deleteAdmin, /action:'revoke'/);
+        assert.doesNotMatch(deleteAdmin, /deleteUser\(|collection\(/);
+    });
     test('delete-user allows self-deletion and requires CTO for other accounts', () => {
         assert.ok(deleteUser.includes('verifyAuthToken(request)'), 'self path still proves identity from the token');
         assert.ok(deleteUser.includes('const isSelf = targetUid === authResult.uid'), 'self-deletion is explicit');

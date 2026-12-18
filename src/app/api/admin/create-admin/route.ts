@@ -12,7 +12,7 @@ async function checkRoleLimit(db: any, role: string): Promise<boolean> {
         limit = CTO_ROLE.limit;
     } else {
         const snap = await db.collection('club_roles').doc(role).get();
-        const def = snap.exists() ? snap.data() : DEFAULT_ROLES.find(r => r.id === role);
+        const def = snap.exists ? snap.data() : DEFAULT_ROLES.find(r => r.id === role);
         if (!def) throw new Error(`Unknown role: ${role}`);
         limit = (def as any).limit ?? null;
     }
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
         if (typeof password !== 'string' || password.length < 8) {
             return NextResponse.json({ error: 'Password must be at least 8 characters.' }, { status: 400 });
         }
-        if (!role || typeof role !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(role)) {
+        if (['pending','CTO','ExCoreMember'].includes(role) || !role || typeof role !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(role)) {
             return NextResponse.json({ error: 'A valid role is required.' }, { status: 400 });
         }
 

@@ -1,27 +1,9 @@
 import { NextResponse } from 'next/server';
 import { getAdminContext, hasPermission, unauthorized, forbidden, logServerActivity } from '@/lib/serverAuthz';
 import { getStorageConfig, deleteObjectPermanent } from '@/lib/objectStorage';
-import { validateKey, validateLegacyRootKey } from '@/lib/storageValidation';
+import { extractMediaKey, validateKey, validateLegacyRootKey } from '@/lib/storageValidation';
 
 export const dynamic = 'force-dynamic';
-
-/** Extract the object key from a media delivery URL or return the raw string if it's already a key. */
-function extractKey(urlOrKey: string): string | null {
-    if (!urlOrKey) return null;
-    // If it looks like a key already (no protocol, no query params), return as-is
-    if (!urlOrKey.includes('?') && !urlOrKey.startsWith('http')) {
-        return urlOrKey;
-    }
-    // Try to extract key from /api/gallery/media?key=...
-    try {
-        const parsed = new URL(urlOrKey.startsWith('http') ? urlOrKey : `http://localhost${urlOrKey}`);
-        const key = parsed.searchParams.get('key');
-        if (key) return key;
-    } catch {
-        // Not a valid URL, fall through
-    }
-    return urlOrKey;
-}
 
 /**
  * Validates a storage key for deletion. Accepts both:
@@ -44,7 +26,7 @@ function validateDeletionKey(key: string): boolean {
  */
 function sanitizeKeyForLog(key: string): string {
     // Log only the prefix, not the full key
-    const parts = key.split('/');
+    const parts = key.replace(/^\//, '').split('/');
     if (parts.length >= 2) return `${parts[0]}/...`;
     return '[legacy-root-key]';
 }
@@ -58,8 +40,7 @@ function sanitizeKeyForLog(key: string): string {
  * (for migration cleanup).
  */
 export async function POST(request: Request) {
-    // Server-side authorization: the caller must manage the media namespace the
-    // key belongs to (gallery or resources). The CTO holds both always.
+    // Check the specific namespace after validating the request key below.
     const ctx = await getAdminContext(request);
     if (!ctx) return unauthorized();
     const mediaPerms = ['gallery.manage', 'resources.manage'];
@@ -68,29 +49,26 @@ export async function POST(request: Request) {
     const config = getStorageConfig();
     if (!config) return NextResponse.json({ error: 'Storage not configured.' }, { status: 503 });
 
-    let body: any;
-    try {
-        body = await request.json();
-    } catch {
-        return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
-    }
-    
-    // Accept either 'url' or 'key' parameter
-    const urlOrKey = typeof body?.url === 'string' ? body.url : (typeof body?.key === 'string' ? body.key : '');
-    const key = extractKey(urlOrKey);
-    
+    const body = await request.json().catch(() => null);
+    const key = extractMediaKey(body?.url ?? body?.key, request.url);
     if (!key || !validateDeletionKey(key)) {
-        console.warn('Deletion rejected: invalid key', { uid: ctx.uid, keyPrefix: sanitizeKeyForLog(urlOrKey || '') });
         return NextResponse.json({ error: 'Invalid storage key.' }, { status: 400 });
     }
 
-    console.log('B2 deletion requested', { uid: ctx.uid, keyPrefix: sanitizeKeyForLog(key) });
+    const namespace = key.replace(/^\//, '').split('/')[0];
+    if (['profiles', 'team_profiles', 'avatars'].includes(namespace) && key.replace(/^\//, '').split('/')[1] !== ctx.uid) return forbidden('avatar owner');
+    // Stash deletes must go through the reference checks in /admin/images/[id].
+    if (namespace === 'image-stash') return forbidden('use image stash deletion');
+    if (!hasPermission(ctx, 'gallery.manage') && namespace !== 'resources' && namespace !== 'resource-thumbnails') {
+        return forbidden('gallery.manage');
+    }
+
     // Use permanent deletion to remove all versions when bucket versioning is enabled.
     try {
         await deleteObjectPermanent(config, key, true);
         await logServerActivity(ctx.uid, ctx.name, 'DELETE_STORED_OBJECT', { keyPrefix: sanitizeKeyForLog(key) });
         return NextResponse.json({ ok: true });
-    } catch (error) {
+    } catch {
         console.error('B2 deletion failed', { uid: ctx.uid, keyPrefix: sanitizeKeyForLog(key) });
         return NextResponse.json({ error: 'Deletion from storage failed.', code: 'PermanentDeleteFailed' }, { status: 500 });
     }

@@ -3,7 +3,39 @@ import { NextRequest, NextResponse } from "next/server";
 // Sets the Content-Security-Policy with a fresh nonce per request. Next.js reads the nonce
 // from the request header and adds it to its own scripts, so no 'unsafe-inline' is needed
 // for scripts. 'strict-dynamic' lets those scripts load Firebase's Google scripts.
-export function proxy(request: NextRequest) {
+import { workspacePath, canOpen } from './lib/accessPolicy';
+
+const hidden = () => new NextResponse('Not Found', { status: 404, headers: {
+    'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow',
+} });
+
+export async function proxy(request: NextRequest) {
+    const path = request.nextUrl.pathname;
+    const origin = request.headers.get('origin');
+    if (path.startsWith('/api/')) {
+        if (!['GET', 'HEAD'].includes(request.method)) {
+            if (origin && origin !== (process.env.APP_ORIGIN || `https://${request.headers.get('host')}`)
+                && !(origin === `http://${request.headers.get('host')}` && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) {
+                return new NextResponse(null, { status: 403 });
+            }
+            if (request.headers.get('sec-fetch-site') === 'cross-site') return new NextResponse(null, { status: 403 });
+            const size = Number(request.headers.get('content-length') || 0);
+            if (!request.headers.get('content-type')?.startsWith('multipart/form-data') && size > 1048576) {
+                return new NextResponse(null, { status: 413 });
+            }
+        }
+        const api = NextResponse.next();
+        if (!/^\/api\/(images\/|gallery\/media$|avatars$|health$)/.test(path)) api.headers.set('Cache-Control', 'private, no-store');
+        return api;
+    }
+    if (/^\/admin(?:\/|$)/i.test(path)) return hidden();
+    const base = workspacePath(process.env.ADMIN_ENTRY_SEGMENT);
+    const internal = base && (path === base || path.startsWith(base + '/')) ? path.slice(base.length) || '/' : null;
+    if (internal) {
+        const { sessionAccount, SESSION_COOKIE } = await import('./lib/workspaceSession');
+        const account = await sessionAccount(request.cookies.get(SESSION_COOKIE)?.value);
+        if (!account || !canOpen(account, internal)) return hidden();
+    }
     const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
     const isDev = process.env.NODE_ENV === "development";
 
@@ -11,11 +43,13 @@ export function proxy(request: NextRequest) {
         "default-src 'self'",
         `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https://apis.google.com https://www.googletagmanager.com${isDev ? " 'unsafe-eval'" : ""}`,
         // React style attributes need 'unsafe-inline'; a nonce here would switch it off.
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-        "font-src 'self' https://fonts.gstatic.com",
+        "style-src 'self' 'unsafe-inline'",
+        "font-src 'self'",
+        "worker-src 'self' blob:",
+        "media-src 'self' blob:",
         "img-src 'self' data: blob: https://relu-website-service-735268143198.us-central1.run.app https://firebasestorage.googleapis.com https://lh3.googleusercontent.com https://images.unsplash.com https://www.google-analytics.com https://www.googletagmanager.com",
-        "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebase.com https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com",
-        `frame-src https://${process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN}`,
+        `connect-src 'self' ${process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID === 'demo-relu' ? 'http://127.0.0.1:8197 http://127.0.0.1:9197' : ''} https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebase.com https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com`,
+        process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN ? `frame-src https://${process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN}` : "frame-src 'none'",
         // Our pages may never be framed (clickjacking) and forms may only post
         // back to this origin.
         "frame-ancestors 'none'",
@@ -28,7 +62,24 @@ export function proxy(request: NextRequest) {
     requestHeaders.set("x-nonce", nonce);
     requestHeaders.set("Content-Security-Policy", csp);
 
-    const response = NextResponse.next({ request: { headers: requestHeaders } });
+    requestHeaders.delete('x-workspace-page');
+    const target = request.nextUrl.clone();
+    if (internal) {
+        target.pathname = '/admin' + (internal === '/' ? '' : internal);
+        requestHeaders.set('x-workspace-page', internal);
+    }
+    const init = { request: { headers: requestHeaders } };
+    const response = internal ? NextResponse.rewrite(target, init) : NextResponse.next(init);
+    // Keep this an internal route even when a reverse proxy or loopback alias
+    // differs from Next's server hostname. Never forward credentials externally.
+    if (internal && target.hostname === 'localhost' && request.headers.get('host') === `127.0.0.1:${target.port}`) {
+        response.headers.set('x-middleware-rewrite', target.href.replace('://localhost:', '://127.0.0.1:'));
+    }
+    if (internal || path.startsWith('/auth/') || path === '/profile') {
+        response.headers.set('Cache-Control', 'private, no-store');
+        response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+        response.headers.set('Referrer-Policy', 'no-referrer');
+    }
     // The remaining hardening headers (HSTS, nosniff, referrer, permissions,
     // frame options) are set once in next.config.mjs for every route; adding
     // them here too would emit conflicting duplicates.
@@ -37,13 +88,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-    matcher: [
-        {
-            source: "/((?!api|_next/static|_next/image|favicon.ico).*)",
-            missing: [
-                { type: "header", key: "next-router-prefetch" },
-                { type: "header", key: "purpose", value: "prefetch" },
-            ],
-        },
-    ],
+    matcher: ['/((?!_next/static|_next/image|favicon.ico|images/|avatars/).*)'],
 };

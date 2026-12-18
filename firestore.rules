@@ -2,268 +2,279 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    // --- Helper Functions ---
-
-    function isAuthenticated() {
-      return request.auth != null;
+    function owner(uid) {
+      return request.auth != null && request.auth.uid == uid;
     }
 
-    function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
-    }
-
-    // Roles are dynamic: admins/{uid}.role must exist and is not "pending".
-    // get()/exists() on a missing doc fails, which denies the request.
-    function adminExists() {
-      return exists(/databases/$(database)/documents/admins/$(request.auth.uid));
-    }
-
-    function getRole() {
-      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role;
-    }
-
-    // Approved team admins only. Ex-Core hand-off accounts hold the fixed
-    // "ExCoreMember" role (or, for legacy hand-offs, the exCoreAt marker) and
-    // must have zero admin authority: they may only read/write their own admin
-    // profile (isOwner) and use the server-side Ex-Core self-service routes.
-    // Never treat them as admins here.
-    function isExCoreAccount() {
-      return isAuthenticated() && adminExists()
-        && (getRole() == "ExCoreMember"
-            || ('exCoreAt' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data));
-    }
-
-    function isAdmin() {
-      return isAuthenticated() && adminExists()
-        && getRole() != "pending"
-        && !isExCoreAccount();
-    }
-
-    function isCTO() {
-      return isAuthenticated() && adminExists() && getRole() == "CTO";
-    }
-
-    function changedKeys() {
+    function changed() {
       return request.resource.data.diff(resource.data).affectedKeys();
     }
 
-    // --- Users ---
-    // Students read and edit only their own profile. Student search goes through /api/registrations.
-    match /users/{userId} {
-      allow read: if isOwner(userId) || isAdmin();
-      allow create: if isOwner(userId);
-      allow update: if isOwner(userId) || isAdmin();
-      allow delete: if isOwner(userId) || isCTO();
+    function admin() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data;
     }
 
-    match /pending_registrations/{userId} {
-      allow create: if isOwner(userId);
-      allow read: if isAdmin();
-      allow delete: if isOwner(userId) || isAdmin();
+    // Evaluate on every request, not from token claims or the client's clock.
+    // An absent approval date may fall back to creation, never an invalid one.
+    // A token refresh must not restart the eight-hour admin session.
+    function recentLogin() {
+      let age = request.time.toMillis() - request.auth.token.auth_time * 1000;
+      return age >= -30000 && age <= 8 * 60 * 60 * 1000;
     }
 
-    // --- Admin profiles ---
-    // Only the CTO assigns roles. Admins may edit their own profile details and
-    // finish onboarding. The public team list on /about is served by the server,
-    // not read from here.
-    match /admins/{userId} {
-      allow get: if isOwner(userId) || isAdmin();
-      allow list: if isAdmin();
-      allow create: if isOwner(userId)
-        && request.resource.data.role == 'pending'
+    function inTerm(a) {
+      let start = a.get('approvedAt', a.get('createdAt', null));
+      return start is timestamp && start <= request.time
+        && request.time < start + duration.value(730, 'd');
+    }
+
+    function active(a) {
+      return recentLogin() && a.get('status', '') == 'active' && !('exCoreAt' in a)
+        && a.role is string && a.role.matches('[a-zA-Z0-9_-]{1,80}')
+        && !(a.role in ['pending', 'ExCoreMember'])
+        && (a.role == 'CTO' || inTerm(a));
+    }
+
+    function cto() {
+      return request.auth != null && active(admin()) && admin().role == 'CTO';
+    }
+
+    function explicitGrants(role, required) {
+      let permissions = get(/databases/$(database)/documents/club_roles/$(role)).data.permissions;
+      return permissions is list && permissions.hasAny(required);
+    }
+
+    function anyGrant(required) {
+      return request.auth != null && active(admin())
+        && (admin().role == 'CTO' || explicitGrants(admin().role, required));
+    }
+
+    function can(permission) {
+      return anyGrant([permission]);
+    }
+
+    function tokenEmail(email) {
+      return email is string && email.size() > 0 && email.size() <= 254
+        && email == request.auth.token.email.lower();
+    }
+
+    function optionalString(data, key, maxLength) {
+      let value = data.get(key, '');
+      return value is string && value.size() <= maxLength;
+    }
+
+    function validPhoto(data) {
+      let url = data.get('photoURL', null);
+      return url == null || (url is string && url.size() <= 2048
+        && (url == '' || url.matches('https://.+') || url.matches('/[^/].*')));
+    }
+
+    function validProfile(data) {
+      return optionalString(data, 'displayName', 120) && optionalString(data, 'rollNo', 30)
+        && optionalString(data, 'dob', 10) && validPhoto(data);
+    }
+
+    function validStudent(data) {
+      return validProfile(data) && (!('rollNo' in data) || data.rollNo == ''
+        || data.rollNo == request.auth.token.email.split('@')[0].upper()) && optionalString(data, 'class', 30)
+        && optionalString(data, 'section', 10) && optionalString(data, 'mobile', 15)
+        && data.get('hosteller', false) is bool;
+    }
+
+    function tokenVerification(data) {
+      return data.isVerified is bool && (!data.isVerified || request.auth.token.get('email_verified', false) == true);
+    }
+
+    match /users/{uid} {
+      allow get: if owner(uid) || can('students.view');
+      allow list: if can('students.view');
+      allow create: if owner(uid) && !exists(/databases/$(database)/documents/_profileArchive/$(uid)) && request.resource.data.uid == uid
+        && tokenEmail(request.resource.data.email) && tokenVerification(request.resource.data)
+        && request.resource.data.createdAt == request.time && validStudent(request.resource.data)
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'isVerified', 'createdAt',
+            'displayName', 'photoURL', 'rollNo', 'dob', 'class', 'section', 'mobile', 'hosteller']);
+      // Staff corrections require the audited server API. A user cannot edit
+      // their own identity, reset tenure, or claim unverified email ownership.
+      allow update: if owner(uid) && validStudent(request.resource.data)
+        && changed().hasOnly(['displayName', 'photoURL', 'rollNo', 'dob', 'class',
+            'section', 'mobile', 'hosteller', 'isVerified'])
+        && (!changed().hasAny(['isVerified']) || tokenVerification(request.resource.data));
+      allow delete: if false;
+    }
+
+    match /pending_registrations/{uid} {
+      allow create: if owner(uid) && admin().role == 'pending'
+        && request.resource.data.keys().hasOnly(['email', 'requestedAt'])
+        && request.resource.data.requestedAt == request.time
+        && tokenEmail(request.resource.data.email) && request.resource.data.email == admin().email;
+      allow read: if can('team.manage');
+      allow delete: if false;
+    }
+
+    function social(links, name) {
+      let value = links.get(name, '');
+      return value is string && value.size() <= 2048
+        && (value == '' || value.matches('https?://.+'));
+    }
+
+    function validSocials(data) {
+      let links = data.get('socials', {});
+      return links is map && links.keys().hasOnly(['github', 'linkedin', 'instagram'])
+        && social(links, 'github') && social(links, 'linkedin') && social(links, 'instagram');
+    }
+
+    function selfEdit(a) {
+      return recentLogin() && a.role != 'pending' && a.get('status', '') in ['onboarding', 'active']
+        && (a.role in ['CTO', 'ExCoreMember'] || 'exCoreAt' in a || inTerm(a))
+        && changed().hasOnly(['displayName', 'photoURL', 'rollNo', 'dob', 'socials', 'status'])
+        && (!changed().hasAny(['status']) || (a.role != 'CTO' && a.status == 'onboarding'
+            && request.resource.data.status == 'active'))
+        && validProfile(request.resource.data) && validSocials(request.resource.data);
+    }
+
+    match /admins/{uid} {
+      // Non-CTO directory readers get only a server projection, never DOB,
+      // roll numbers, account history or a list of signup requests.
+      allow get: if owner(uid) || cto();
+      allow list: if cto();
+      allow create: if owner(uid) && request.resource.data.role == 'pending'
+        && request.resource.data.uid == uid && tokenEmail(request.resource.data.email)
+        && request.resource.data.createdAt == request.time
         && request.resource.data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']);
-      allow update: if isCTO()
-        || (isOwner(userId)
-            && changedKeys().hasOnly(['displayName', 'photoURL', 'rollNo', 'dob', 'socials', 'status'])
-            && (!('status' in changedKeys())
-                || (resource.data.status == 'onboarding' && request.resource.data.status == 'active')));
-      allow delete: if isOwner(userId) || isCTO();
+      allow update: if owner(uid) && selfEdit(resource.data);
+      allow delete: if false;
     }
 
-    // --- Club roles (role catalog with permissions) ---
     match /club_roles/{roleId} {
-      allow read: if true;
-      allow write: if isCTO();
+      allow read: if request.auth != null && recentLogin() && (active(admin())
+        || (admin().status == 'active' && (admin().role == 'ExCoreMember' || 'exCoreAt' in admin())));
+      allow write: if false;
     }
 
-    // --- Ex-Core members ---
-    // Public profiles only (DOB/roll numbers stay inside admins/). Anyone may
-    // read; only the CTO writes directly from the client. Owner self-edits
-    // (name/photo/bio/socials/category/role history) and permission-bearing
-    // (non-CTO) manager writes go through the server API (/api/ex-core/*),
-    // which authenticates the caller's token, resolves ownership from the
-    // verified identity and whitelists fields — the Admin SDK path; rules
-    // never see it.
-    match /ex_core_members/{document} {
-      allow read: if true;
-      allow create, update, delete: if isCTO();
+    match /ex_core_members/{id} {
+      // The public page is rendered by the server without linkedUserId.
+      allow read: if (request.auth != null && resource.data.linkedUserId == request.auth.uid)
+        || anyGrant(['excore.manage', 'team.manage']);
+      allow write: if cto();
     }
 
-    // --- Public content: public read, admin write ---
-    match /events/{document} {
+    match /events/{eventId} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if false;
     }
-
-    // Attendance codes, kept out of the public event docs. Check-in is verified by /api/registrations.
+    // Roster changes and attendance must go through audited server transactions.
     match /event_secrets/{eventId} {
-      allow read: if request.auth != null
-        && (isAdmin() || get(/databases/$(database)/documents/events/$(eventId)).data.attendanceStatus == 'active');
-      allow write: if isAdmin();
+      allow get: if can('events.manage') || can('events.attendance');
+      allow list: if cto();
     }
-
-    // Standalone attendance records and session metadata. The client reads the
-    // event page and the admin attendance page; all writes happen through the
-    // server-side /api/registrations check-in action.
-    match /attendance_records/{recordId} {
-      allow read: if request.auth != null
-        && (isAdmin() || resource.data.userId == request.auth.uid);
-      allow write: if false;
-    }
-
     match /attendance_sessions/{sessionId} {
-      // A signed-in user may read the active session for an event if that
-      // sessionId matches the one stored in event_secrets for that event.
-      // Admins may read any session. Writes are server-side only.
-      allow read: if request.auth != null
-        && (isAdmin()
-            || get(/databases/$(database)/documents/event_secrets/$(resource.data.eventId)).data.sessionId == sessionId);
-      allow write: if false;
+      allow read: if can('events.manage') || can('events.attendance');
+    }
+    match /attendance_records/{id} {
+      allow read: if can('events.manage') || can('events.attendance');
     }
 
-    match /gallery/{document} {
+    match /gallery/{id} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if can('gallery.manage');
     }
-
-    match /projects/{document} {
+    match /resources/{id} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if can('resources.manage');
     }
-
-    match /resources/{document} {
+    match /alumni/{id} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if can('alumni.manage');
     }
-
-    match /team_core/{document} {
+    match /projects/{id} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if cto();
     }
-
-    match /team_mentors/{document} {
+    match /team_core/{id} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if can('team.manage');
     }
-
-    match /alumni/{document} {
+    match /team_mentors/{id} {
       allow read: if true;
-      allow write: if isAdmin();
+      allow write: if can('team.manage');
     }
 
-    // --- Admin Image Stash index ---
-    // The index maps stable asset ids to B2 keys and friendly URLs. Admins read
-    // it to pick images; every write goes through the server API
-    // (/api/admin/images/*) which enforces permissions, validates bytes and
-    // protects referenced assets. Clients never write the index directly.
-    match /image_assets/{assetId} {
-      allow read: if isAdmin();
-      allow write: if false;
+    // Mirrors the image stash API. No direct index writes.
+    match /image_assets/{id} {
+      allow read: if anyGrant(['gallery.manage', 'resources.manage', 'events.manage',
+                               'team.manage', 'excore.manage', 'alumni.manage']);
+    }
+    match /event_images/{id} {
+      allow read: if can('events.manage');
+      allow write: if cto();
+    }
+    match /resource_images/{id} {
+      allow read: if can('resources.manage');
+      allow write: if cto();
     }
 
-    // Legacy image-metadata collections.
-    match /event_images/{imageId} {
-      allow read: if isAdmin();
-      allow write: if isCTO();
-    }
-
-    match /resource_images/{imageId} {
-      allow read: if isAuthenticated();
-      allow write: if isCTO();
-    }
-
-    // --- Contact form: anyone can send, admins read ---
-    match /messages/{document} {
+    match /messages/{id} {
       allow create: if request.resource.data.keys().hasOnly(['name', 'email', 'subject', 'message', 'timestamp', 'solved'])
-        && request.resource.data.keys().hasAll(['name', 'email', 'subject', 'message', 'timestamp'])
-        && request.resource.data.name is string
-        && request.resource.data.name.size() > 0
-        && request.resource.data.name.size() <= 100
-        && request.resource.data.email is string
-        && request.resource.data.email.size() <= 200
-        && request.resource.data.subject is string
-        && request.resource.data.subject.size() <= 200
-        && request.resource.data.message is string
-        && request.resource.data.message.size() > 0
-        && request.resource.data.message.size() <= 2000;
-      allow read, delete: if isAdmin();
-      // The only admin writes are the workflow flags: marking a message solved
-      // (or reopening it), the timestamp of that action, and an optional
-      // follow-up reminder. Nothing else on a contact message can change.
-      // Message workflow updates (solved/reminder) require an active admin,
-      // excluding onboarding admins who have not been granted full privileges.
-      allow update: if isAdmin() && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.status != 'onboarding'
-        && changedKeys().hasOnly(['solved', 'solvedAt', 'reminderAt'])
-        && (!('solved' in changedKeys()) || request.resource.data.solved is bool)
-        && (!('solvedAt' in changedKeys()) || request.resource.data.solvedAt == null || request.resource.data.solvedAt is timestamp)
-        && (!('reminderAt' in changedKeys()) || request.resource.data.reminderAt == null || request.resource.data.reminderAt is timestamp);
+        && request.resource.data.timestamp == request.time && request.resource.data.get('solved', false) == false
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 100
+        && request.resource.data.email is string && request.resource.data.email.size() <= 200
+        && request.resource.data.email.matches('[^@ ]+@[^@ ]+')
+        && request.resource.data.subject is string && request.resource.data.subject.size() <= 200
+        && request.resource.data.message is string && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 2000;
+      allow read, delete: if can('messages.manage');
+      allow update: if can('messages.manage') && changed().hasOnly(['solved', 'solvedAt', 'reminderAt'])
+        && (!changed().hasAny(['solved']) || request.resource.data.solved is bool)
+        && (!changed().hasAny(['solvedAt']) || request.resource.data.solvedAt == null || request.resource.data.solvedAt is timestamp)
+        && (!changed().hasAny(['reminderAt']) || request.resource.data.reminderAt == null || request.resource.data.reminderAt is timestamp);
     }
 
-    match /audit_logs/{document} {
-      allow read: if isAdmin();
-      allow create: if isAdmin() && request.resource.data.actorUid == request.auth.uid;
-      allow update: if false;
-      allow delete: if isCTO();
+    match /audit_logs/{id} {
+      allow read: if can('audit.view');
+      // Clearly distinguish untrusted client annotations from verified Admin SDK events.
+      allow create: if request.auth != null && active(admin())
+        && (admin().role == 'CTO' || get(/databases/$(database)/documents/club_roles/$(admin().role)).data.permissions is list)
+        && request.resource.data.keys().hasOnly(['action', 'actorUid', 'actorName', 'details', 'timestamp', 'source'])
+        && request.resource.data.source == 'client' && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.timestamp == request.time && request.resource.data.details is map
+        && request.resource.data.action is string && request.resource.data.action.size() <= 500
+        && request.resource.data.actorName is string && request.resource.data.actorName.size() <= 254;
+      allow delete: if false;
     }
 
-    // --- Registrations, invitations and feedback ---
-    // Students write these only through /api/registrations (Admin SDK).
-    // A student can read a registration only if they are on it; reading a missing doc is allowed
-    // so the client can check whether it is registered.
-    match /registrations/{document} {
-      allow get: if isAdmin() || (isAuthenticated() && (resource == null || request.auth.uid in resource.data.participantIds));
-      allow list: if isAdmin() || (isAuthenticated() && request.auth.uid in resource.data.participantIds);
-      allow write: if isAdmin();
-    }
-
-    // Invitations hold names, roll numbers and team names only. Leaders list them by registrationId.
-    match /invitations/{document} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
-    match /feedbacks/{document} {
-      allow read: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
-      allow write: if isAdmin();
-    }
-
-    // --- Event-scoped Forms (draft → published → closed lifecycle) ---
-    // Every form belongs to an event. Published forms are publicly readable
-    // so event pages can render; draft/closed stay admin-only. Writes never
-    // come from the client: creation/edits go through /api/admin/forms/*
-    // (Admin SDK, which enforces the Forms permission) and submissions
-    // through /api/forms/submit.
-    match /forms/{formId} {
-      allow get, list: if isAdmin() || resource.data.status == 'published';
+    // Mutations use the registration API (capacity, membership, check-in and
+    // feedback validation). CTO retains the emergency data console.
+    match /registrations/{id} {
+      allow read: if (request.auth != null && request.auth.uid in resource.data.participantIds) || can('events.manage') || can('events.approve') || can('events.attendance') || can('events.export');
       allow write: if false;
     }
-
-    // Generic form submissions. Denormalized with eventId so they can be
-    // queried per event without joining forms. Written only by
-    // /api/forms/submit (Admin SDK); only admins read them.
-    match /form_submissions/{submissionId} {
-      allow read: if isAdmin();
+    match /invitations/{id} {
+      allow read: if (request.auth != null && (request.auth.uid == resource.data.senderId
+        || request.auth.uid == resource.data.targetUserId)) || can('events.manage');
       allow write: if false;
     }
-
-    match /settings/{docId} {
-      // Onboarding config (classes/sections) is non-sensitive: any signed-in
-      // user needs it to fill in profile dropdowns during account creation.
-      // Admin-only reads blocked new users whose admin profile doesn't exist
-      // yet or is still pending.
-      allow read: if isAuthenticated();
-      allow write: if isCTO();
+    match /feedbacks/{id} {
+      allow read: if (request.auth != null && request.auth.uid == resource.data.userId) || can('events.manage');
+      allow write: if false;
     }
+    function readForms() { return can('events.manage') || can('forms.manage') || can('forms.export') || can('forms.view') || can('forms.approve'); }
+    match /forms/{id} {
+      allow read: if resource.data.status == 'published' || readForms() || can('forms.edit') || can('forms.delete') || can('forms.create');
+    }
+    match /form_submissions/{id} {
+      allow read: if readForms();
+    }
+
+    match /settings/{id} {
+      allow get: if (id == 'onboarding_config' && request.auth != null) || cto();
+      allow list: if cto();
+      allow create, update: if (id == 'onboarding_config' && can('settings.manage')
+        && request.resource.data.keys().hasOnly(['classes', 'sections'])
+        && request.resource.data.classes is list && request.resource.data.sections is list)
+        || (id == 'birthday_emails' && cto() && request.resource.data.automatic is bool
+            && (resource == null ? request.resource.data.keys().hasOnly(['automatic']) : changed().hasOnly(['automatic'])))
+        || (id != 'birthday_emails' && id != 'onboarding_config' && cto());
+      allow delete: if cto() && id != 'birthday_emails';
+    }
+    // All other paths, including nested collections, are denied by default.
   }
 }

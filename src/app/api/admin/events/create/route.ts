@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminContext, hasPermission, unauthorized, forbidden, logServerActivity } from "@/lib/serverAuthz";
 import { getAdminFirestore } from "@/lib/firebaseAdmin";
+import { eventInput } from "@/services/eventPolicy";
+import { isPublished } from "@/lib/registrationCapacity";
 import { Timestamp } from "firebase-admin/firestore";
 
 /**
@@ -13,14 +15,16 @@ export async function POST(request: NextRequest) {
     try {
         const ctx = await getAdminContext(request);
         if (!ctx) return unauthorized();
-        if (!hasPermission(ctx, "events.manage")) return forbidden("events.manage");
+        if (!hasPermission(ctx, "events.manage") && !hasPermission(ctx, "events.create")) return forbidden("events.create");
 
         const body = await request.json().catch(() => null);
         if (!body || typeof body.event !== "object") {
             return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
         }
 
-        const { event } = body;
+        const parsed = eventInput.safeParse(body.event);
+        if (!parsed.success) return NextResponse.json({error:parsed.error.issues[0].message},{status:400});
+        const event = parsed.data;
         const now = Timestamp.now();
         const db = getAdminFirestore();
 
@@ -29,8 +33,9 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: "Event title is required." }, { status: 400 });
         }
 
-        const eventDocRef = db.collection("events").doc();
+        const eventDocRef = db.collection(isPublished(event) ? "events" : "event_drafts").doc();
         const eventData: Record<string, unknown> = {
+            ...event,
             id: eventDocRef.id,
             title: event.title.trim(),
             date: event.date || "",
@@ -42,11 +47,8 @@ export async function POST(request: NextRequest) {
             image: event.image || "",
             status: event.status || "upcoming",
             registrationStatus: event.registrationStatus || "upcoming",
-            attendanceStatus: event.attendanceStatus || "upcoming",
-            feedbackStatus: event.feedbackStatus || "upcoming",
-            isFeedbackOpen: event.isFeedbackOpen || false,
-            avgRating: event.avgRating || 0,
-            feedbackCount: event.feedbackCount || 0,
+            attendanceStatus: 'upcoming', feedbackStatus: 'upcoming', isFeedbackOpen:false,
+            avgRating:0,feedbackCount:0,
             minTeamSize: event.minTeamSize || 1,
             maxTeamSize: event.maxTeamSize || 1,
             enableWaitlist: event.enableWaitlist || false,

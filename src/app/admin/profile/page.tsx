@@ -9,7 +9,7 @@ import { getAuthHeaders } from "@/lib/authHeaders";
 import { updatePassword, reauthenticateWithCredential, EmailAuthProvider } from "firebase/auth";
 import { useRouter } from "next/navigation";
 import { LogOut, Save, Camera, User, Clock, ShieldCheck, Lock, Github, Linkedin, Instagram, Calendar, FileText, UserCircle, History, ArrowRight } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/admin/Workspace";
 import { EX_CORE_ROLE } from "@/lib/roles";
 import PageHeader from "@/components/ui/PageHeader";
 import { auth } from "@/lib/firebase"; // Direct auth import needed for re-auth if not fully exposed in lib/auth
@@ -238,7 +238,7 @@ export default function AdminProfilePage() {
 
     const handleLogout = async () => {
         await signOut();
-        router.push("/admin/login");
+        router.push("/auth/login");
     };
 
     return (
@@ -292,7 +292,7 @@ export default function AdminProfilePage() {
                     {/* Ex-Core members manage their public entry on their own page. */}
                     {(profile?.exCoreAt || profile?.role === EX_CORE_ROLE.id) && (
                         <Link
-                            href="/admin/ex-core/settings"
+                            href="~/ex-core/settings"
                             className="block bg-white/5 border border-blue-500/25 rounded-xl p-5 hover:border-blue-400/50 transition-colors group"
                         >
                             <h3 className="font-bold flex items-center gap-2 text-blue-300">

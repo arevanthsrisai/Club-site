@@ -26,6 +26,7 @@ const MAX_COMPRESSED_HEIGHT = 720;
 const VIDEO_BITRATE_KBPS = 1600;
 const AAC_BITRATE_KBPS = 96;
 const MAX_CONCURRENT_FFMPEG = 2;
+const MAX_OUTPUT = 25 * 1024 * 1024;
 
 interface JobQueueState {
     running: number;
@@ -35,7 +36,7 @@ const g = globalThis as typeof globalThis & { __reluVideoQueue?: JobQueueState }
 const queue: JobQueueState = (g.__reluVideoQueue ??= { running: 0, waiters: [] });
 
 /** Runs `job` while holding one of the global ffmpeg worker slots. */
-async function withVideoSlot<T>(job: () => Promise<T>): Promise<T> {
+export async function withVideoSlot<T>(job: () => Promise<T>): Promise<T> {
     if (queue.running >= MAX_CONCURRENT_FFMPEG) {
         await new Promise<void>((resolve) => queue.waiters.push(resolve));
     }
@@ -52,6 +53,7 @@ async function withVideoSlot<T>(job: () => Promise<T>): Promise<T> {
 export interface CompressionResult {
     /** H.264/AAC MP4 bytes ready to store, or null when compression failed. */
     data: Buffer | null;
+    mobileData?: Buffer;
     contentType: string;
     /** Human-readable reason when data is null (codec probing, ffmpeg missing, crash…). */
     error?: string;
@@ -99,7 +101,7 @@ function probeCodecs(inputPath: string): Promise<CodecProbe> {
     return new Promise((resolve) => {
         execFile(
             "ffmpeg",
-            ["-hide_banner", "-i", inputPath],
+            ["-hide_banner", "-protocol_whitelist", "file", "-f", "mov", "-i", inputPath],
             { timeout: 20_000, windowsHide: true },
             (err, _stdout, stderr) => {
                 // ffmpeg exits non-zero when no output file is given; stderr
@@ -123,6 +125,7 @@ function probeCodecs(inputPath: string): Promise<CodecProbe> {
 export async function compressVideo(
     videoBuffer: Buffer,
     contentType: string,
+    includeMobile = true,
 ): Promise<CompressionResult> {
     const ffmpeg = await checkFfmpeg();
     if (!ffmpeg.available) {
@@ -141,7 +144,7 @@ export async function compressVideo(
         // that the browser can play are rewrapped without a second lossy pass.
         let mustTranscode = true;
         if (/\.mp4$/i.test(ext)) {
-            const probe = await probeCodecs(inputPath);
+            const probe = await withVideoSlot(() => probeCodecs(inputPath));
             const { codecs } = probe;
             if (
                 codecs?.video &&
@@ -163,12 +166,17 @@ export async function compressVideo(
         if (!data || data.length === 0) {
             return { data: null, contentType, error: "FFmpeg produced an empty file." };
         }
-        // A remux that ballooned beyond the original would be worse in every
-        // way; fall back to the original bytes in that case.
-        if (data.length >= videoBuffer.length && !mustTranscode) {
-            return { data: videoBuffer, contentType: "video/mp4" };
+        // Keep faststart and metadata stripping even when remux overhead is positive.
+        // Skip the extra CPU cost for small clips. Never publish a larger alternate.
+        let mobileData: Buffer | undefined;
+        if (includeMobile && data.length > 512 * 1024) {
+            const mobile = join(dir, "mobile.mp4");
+            if (await runFfmpeg(inputPath, mobile, true, true)) {
+                const candidate = readIfExists(mobile);
+                if (candidate && candidate.length < data.length * 0.85) mobileData = candidate;
+            }
         }
-        return { data, contentType: "video/mp4" };
+        return { data, mobileData, contentType: "video/mp4" };
     } catch (error) {
         return {
             data: null,
@@ -186,7 +194,7 @@ export async function compressVideo(
 
 /** Reads a file, returning null when it is missing or empty. */
 function readIfExists(path: string): Buffer | null {
-    if (!existsSync(path) || statSync(path).size === 0) return null;
+    if (!existsSync(path) || statSync(path).size === 0 || statSync(path).size > MAX_OUTPUT) return null;
     return readFileSync(path);
 }
 
@@ -195,35 +203,22 @@ function readIfExists(path: string): Buffer | null {
  * conversion with web-friendly flags (faststart, even dimensions, 720p cap);
  * otherwise the audio/video streams are re-muxed losslessly.
  */
-function runFfmpeg(inputPath: string, outputPath: string, transcode: boolean): Promise<boolean> {
-    const args = transcode
-        ? [
-              "-y",
-              "-i", inputPath,
-              "-c:v", "libx264",
-              "-preset", "veryfast",
-              "-crf", "28",
-              "-maxrate", `${VIDEO_BITRATE_KBPS}k`,
-              "-bufsize", `${VIDEO_BITRATE_KBPS * 2}k`,
-              "-vf", `scale=trunc(iw/2)*2:trunc(min(ih\\,${MAX_COMPRESSED_HEIGHT})/2)*2`,
-              "-r", "30",
-              "-pix_fmt", "yuv420p",
-              "-c:a", "aac",
-              "-b:a", `${AAC_BITRATE_KBPS}k`,
-              "-movflags", "+faststart",
-              "-map_metadata", "-1",
-              "-f", "mp4",
-              outputPath,
-          ]
-        : [
-              "-y",
-              "-i", inputPath,
-              "-c", "copy",
-              "-movflags", "+faststart",
-              "-map_metadata", "-1",
-              "-f", "mp4",
-              outputPath,
-          ];
+function runFfmpeg(inputPath: string, outputPath: string, transcode: boolean, mobile = false): Promise<boolean> {
+    const bitrate = mobile ? 560 : VIDEO_BITRATE_KBPS;
+    const width = mobile ? 640 : 1280;
+    const height = mobile ? 360 : MAX_COMPRESSED_HEIGHT;
+    const args = [
+        "-y", "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-threads", "2", "-filter_threads", "1",
+        "-f", inputPath.endsWith(".webm") ? "matroska" : "mov", "-i", inputPath,
+        "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
+        ...(transcode ? [
+            "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", mobile ? "29" : "25",
+            "-maxrate", `${bitrate}k`, "-bufsize", `${bitrate * 2}k`,
+            "-vf", `scale='min(iw,${width})':'min(ih,${height})':force_original_aspect_ratio=decrease:force_divisible_by=2`,
+            "-fpsmax", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", `${mobile ? 64 : AAC_BITRATE_KBPS}k`,
+        ] : ["-c", "copy"]),
+        "-movflags", "+faststart", "-fs", String(MAX_OUTPUT + 1), "-f", "mp4", outputPath,
+    ];
 
     return withVideoSlot(
         () =>

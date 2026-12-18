@@ -1,6 +1,6 @@
 import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectVersionsCommand } from "@aws-sdk/client-s3";
 import { randomUUID } from "crypto";
-import { validateKey as validateKeyImpl } from "@/lib/storageValidation";
+import { validateKey as validateKeyImpl, validateLegacyRootKey } from "@/lib/storageValidation";
 export { validateKeyImpl as validateKey };
 
 /**
@@ -38,6 +38,11 @@ const B2_ENV_KEYS = ["B2_S3_ENDPOINT", "B2_REGION", "B2_BUCKET_NAME", "B2_APPLIC
 /** Exported only for tests: the module has no other reason to expose its key names. */
 export const STORAGE_ENV_KEYS = { b2: B2_ENV_KEYS };
 
+/** Bind signed requests to the configured B2 region, not an arbitrary HTTPS origin. */
+export function isB2Endpoint(endpoint: string, region: string): boolean {
+    return /^[a-z0-9-]+$/.test(region) && endpoint === `https://s3.${region}.backblazeb2.com`;
+}
+
 function getB2Config(): StorageConfig | null {
     const endpoint = process.env.B2_S3_ENDPOINT?.replace(/\/+$/, "");
     const region = process.env.B2_REGION;
@@ -45,12 +50,7 @@ function getB2Config(): StorageConfig | null {
     const accessKeyId = process.env.B2_APPLICATION_KEY_ID;
     const secretAccessKey = process.env.B2_APPLICATION_KEY;
     if (!endpoint || !region || !bucketName || !accessKeyId || !secretAccessKey) return null;
-    try {
-        const url = new URL(endpoint);
-        if (url.protocol !== "https:") return null;
-    } catch {
-        return null;
-    }
+    if (!isB2Endpoint(endpoint, region)) return null;
     return { provider: "b2", endpoint, region, accessKeyId, secretAccessKey, bucketName };
 }
 
@@ -100,16 +100,19 @@ export function sniffMedia(buf: Uint8Array, browserType: string): { type: Galler
 export function buildGalleryKey(eventId: string, filename: string, ext: string): string | null {
     if (!/^[\w-]{1,64}$/.test(eventId)) return null; // Firestore doc ids are [A-Za-z0-9-_]
     const safeName = filename.replace(/[^\w.-]+/g, "-").slice(0, 80).replace(/^[.-]+/, "") || "file";
-    return `gallery/${eventId}/${randomUUID()}-${safeName}${ext}`;
+    const key = `gallery/${eventId}/${randomUUID()}-${safeName}${ext}`;
+    return validateGalleryKey(key) ? key : null;
 }
 
 export function validateGalleryKey(key: string): boolean {
     // Only allow access to objects inside our gallery/ prefix.
-    return /^gallery\/[\w-]{1,64}\/[\w.-]+$/.test(key);
+    return validateKeyImpl(key) && /^gallery\/[\w-]{1,64}\//.test(key);
 }
 
 /** Uploads the object unchanged and returns its public delivery URL. */
 export async function uploadObject(config: StorageConfig, key: string, body: Buffer, contentType: string): Promise<string> {
+    if (!validateKeyImpl(key) || key.startsWith("/") || !extFor(contentType)) throw new Error("Invalid media upload.");
+    if (body && body.length > MAX_GALLERY_UPLOAD_BYTES) throw new Error("Media upload exceeds the size limit.");
     if (!body || body.length === 0) {
         throw new Error("Cannot upload a zero-byte object");
     }
@@ -129,7 +132,9 @@ export async function uploadObject(config: StorageConfig, key: string, body: Buf
 
 
 export async function deleteObjectPermanent(config: StorageConfig, key: string, _force = false): Promise<void> {
+    if (!validateKeyImpl(key) && !validateLegacyRootKey(key)) throw new Error("Invalid deletion key.");
     const client = getClient(config);
+    const cursors = new Set<string>();
     // List all versions (including delete markers) for the exact key.
     let keyMarker: string | undefined;
     let versionIdMarker: string | undefined;
@@ -142,24 +147,23 @@ export async function deleteObjectPermanent(config: StorageConfig, key: string, 
             KeyMarker: keyMarker,
             VersionIdMarker: versionIdMarker,
         }));
-        for (const v of res.Versions ?? []) {
-            if (v.Key === key && v.VersionId) toDelete.push({ Key: key, VersionId: v.VersionId });
-        }
-        for (const dm of res.DeleteMarkers ?? []) {
-            if (dm.Key === key && dm.VersionId) toDelete.push({ Key: key, VersionId: dm.VersionId });
+        for (const v of [...(res.Versions ?? []), ...(res.DeleteMarkers ?? [])]) {
+            if (v.Key !== key) continue;
+            if (!v.VersionId) throw new Error("Missing object version ID.");
+            toDelete.push({ Key: key, VersionId: v.VersionId });
         }
         hasMore = !!res.IsTruncated;
         keyMarker = res.NextKeyMarker;
         versionIdMarker = res.NextVersionIdMarker;
-    }
-    // Delete each version (this is what actually removes stored bytes on B2).
-    for (const item of toDelete) {
-        try {
-            await client.send(new DeleteObjectCommand({ Bucket: config.bucketName, Key: item.Key, VersionId: item.VersionId }));
-        } catch (e) {
-            console.error("version delete failed", item, e);
-            throw e;
+        if (hasMore) {
+            const cursor = JSON.stringify([keyMarker, versionIdMarker]);
+            if (!keyMarker || cursors.has(cursor)) throw new Error("Invalid object version cursor.");
+            cursors.add(cursor);
         }
+    }
+    // Delete each version only after listing completed without errors.
+    for (const item of toDelete) {
+        await client.send(new DeleteObjectCommand({ Bucket: config.bucketName, Key: item.Key, VersionId: item.VersionId }));
     }
     // Deliberately NO final version-id-less DeleteObject here. On Backblaze B2
     // that call NEVER erases data: it creates a permanent "hide marker" that
@@ -171,39 +175,48 @@ export async function deleteObjectPermanent(config: StorageConfig, key: string, 
 }
 
 export async function deleteObject(config: StorageConfig, key: string): Promise<void> {
+    if (!validateKeyImpl(key)) throw new Error("Invalid deletion key.");
     const client = getClient(config);
     await client.send(new DeleteObjectCommand({ Bucket: config.bucketName, Key: key }));
 }
 
-/**
- * Streams the stored object bytes for the /api/gallery/media delivery route.
- * `rangeHeader`, when given (e.g. "bytes=0-1023"), is passed straight through
- * to the S3-compatible provider so video clients can seek; the returned Buffer
- * is exactly the requested slice.
- */
-export async function getObject(
-    config: StorageConfig,
-    key: string,
-    rangeHeader?: string,
-): Promise<{ body: Buffer; contentType?: string } | null> {
+/** Stream public downloads, including large migrated files, without buffering them in the app. */
+export async function streamObject(config: StorageConfig, key: string, rangeHeader?: string) {
+    if (!validateKeyImpl(key)) return null;
     try {
-        const client = getClient(config);
-        const res = await client.send(
-            new GetObjectCommand({
-                Bucket: config.bucketName,
-                Key: key,
-                ...(rangeHeader ? { Range: rangeHeader } : {}),
-            })
-        );
+        const res = await getClient(config).send(new GetObjectCommand({
+            Bucket: config.bucketName, Key: key,
+            ...(rangeHeader ? { Range: rangeHeader } : {}),
+        }));
         if (!res.Body) return null;
-        const bytes = await res.Body.transformToByteArray();
-        return { body: Buffer.from(bytes), contentType: res.ContentType ?? undefined };
+        return {
+            body: res.Body.transformToWebStream(), contentType: res.ContentType,
+            contentLength: res.ContentLength, contentRange: res.ContentRange,
+        };
+    } catch {
+        return null;
+    }
+}
+
+/** Only processing jobs need a complete in-memory copy. Fail closed on unbounded reads. */
+export async function getObject(config: StorageConfig, key: string, rangeHeader?: string) {
+    const object = await streamObject(config, key, rangeHeader);
+    if (!object) return null;
+    if (!object.contentLength || object.contentLength > MAX_GALLERY_UPLOAD_BYTES) {
+        await object.body.cancel();
+        return null;
+    }
+    try {
+        const body = Buffer.from(await new Response(object.body).arrayBuffer());
+        if (body.length !== object.contentLength) return null;
+        return { body, contentType: object.contentType };
     } catch {
         return null;
     }
 }
 
 export async function headObject(config: StorageConfig, key: string): Promise<{ contentLength?: number; contentType?: string } | null> {
+    if (!validateKeyImpl(key)) return null;
     try {
         const client = getClient(config);
         const res = await client.send(new HeadObjectCommand({ Bucket: config.bucketName, Key: key }));

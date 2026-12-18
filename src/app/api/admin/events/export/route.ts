@@ -37,7 +37,7 @@ export async function POST(request: NextRequest) {
     try {
         const ctx = await getAdminContext(request);
         if (!ctx) return unauthorized();
-        if (!hasPermission(ctx, "events.manage")) return forbidden("events.manage");
+        if (!hasPermission(ctx, "events.manage") && !hasPermission(ctx, "events.export")) return forbidden("events.export");
 
         const body = await request.json().catch(() => null);
         if (!body || typeof body !== "object") {
@@ -104,9 +104,11 @@ export async function POST(request: NextRequest) {
         }
 
         // Search filter
-        let filtered = allRecords;
+        let filtered = workflow === 'attendance' && body.sessionId && body.sessionId !== 'all'
+            ? allRecords.filter(r => r.sessionId === body.sessionId) : allRecords;
         if (search) {
-            filtered = allRecords.filter(r => {
+            filtered = filtered.filter(r => {
+                if (workflow === "registration") return JSON.stringify([r.userDetails,r.teamName,r.teamMembers]).toLowerCase().includes(search);
                 return Object.values(r).some(v => {
                     if (typeof v === "string") return v.toLowerCase().includes(search);
                     if (typeof v === "number") return String(v).includes(search);
@@ -133,12 +135,15 @@ export async function POST(request: NextRequest) {
                 answers["section"] = typeof ud.section === "string" ? ud.section : "";
                 answers["mobile"] = typeof ud.mobile === "string" ? ud.mobile : "";
                 answers["teamName"] = typeof r.teamName === "string" ? r.teamName : "";
+                answers.members = Array.isArray(r.teamMembers) ? r.teamMembers.map(m => `${m.name} (${m.rollNo})`).join('; ') : '';
+                answers.approval = typeof r.approvalStatus === 'string' ? r.approvalStatus : 'approved';
                 answers["status"] = typeof r.status === "string" ? r.status : "";
             } else if (workflow === "attendance") {
                 answers["name"] = typeof r.userName === "string" ? r.userName : "";
                 answers["rollNo"] = typeof r.rollNo === "string" ? r.rollNo : "";
                 answers["sessionId"] = typeof r.sessionId === "string" ? r.sessionId : "";
-                answers["code"] = typeof r.code === "string" ? r.code : "";
+                answers["teamName"] = typeof r.teamName === 'string' ? r.teamName : '';
+                answers["method"] = r.manual ? 'Manual' : 'Self check-in';
             } else if (workflow === "feedback") {
                 answers["name"] = typeof r.userName === "string" ? r.userName : "";
                 answers["overallRating"] = typeof r.overallRating === "number" ? r.overallRating : 0;
@@ -170,6 +175,8 @@ export async function POST(request: NextRequest) {
                 { id: "section", label: "Section", type: "shortText", required: false },
                 { id: "mobile", label: "Mobile", type: "phone", required: false },
                 { id: "teamName", label: "Team Name", type: "shortText", required: false },
+                { id: "members", label: "Team members", type: "shortText", required: false },
+                { id: "approval", label: "Approval", type: "shortText", required: false },
                 { id: "status", label: "Status", type: "shortText", required: false },
             ]
             : workflow === "attendance"
@@ -177,7 +184,8 @@ export async function POST(request: NextRequest) {
                     { id: "name", label: "Name", type: "shortText", required: false },
                     { id: "rollNo", label: "Roll Number", type: "shortText", required: false },
                     { id: "sessionId", label: "Session ID", type: "shortText", required: false },
-                    { id: "code", label: "Code", type: "shortText", required: false },
+                    { id: "teamName", label: "Team", type: "shortText", required: false },
+                    { id: "method", label: "Method", type: "shortText", required: false },
                 ]
                 : [
                     { id: "name", label: "Name", type: "shortText", required: false },

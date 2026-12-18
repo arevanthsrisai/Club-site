@@ -1,12 +1,13 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback } from "react";
-import Link from "next/link";
+import { manageEvent } from '@/services/events';
+import Link from "@/components/admin/Workspace";
 import { useParams } from "next/navigation";
 import { useToast } from "@/components/ui/Toast";
 import { useAuth } from "@/lib/auth";
 import { getEvent, getEventRegistrations, Event, EventRegistration } from "@/lib/api";
-import { removeEventRegistration } from "@/services/registrations";
+import { callRegistrationsApi, removeEventRegistration } from "@/services/registrations";
 import { exportEventWorkflow, EXPORT_FORMATS, type ExportFormatId } from "@/services/eventWorkflows";
 import {
     ArrowLeft, Download, Users, User, Clock, CheckCircle, XCircle, Search,
@@ -32,9 +33,9 @@ export default function EventRegistrationsPage() {
     // Metrics
     const metrics = useMemo(() => {
         const total = registrations.length;
-        const registered = registrations.filter(r => r.status === "registered").length;
+        const registered = registrations.filter(r => r.status === 'registered' && r.approvalStatus !== 'pending').length;
         const waitlisted = registrations.filter(r => r.status === "waitlisted").length;
-        const attended = registrations.filter(r => r.status === "attended").length;
+        const attended = registrations.reduce((sum,r) => sum + (r.status === 'attended' ? 1 : Object.values(r.attendance || {}).filter(Boolean).length),0);
         return { total, registered, waitlisted, attended };
     }, [registrations]);
 
@@ -49,14 +50,15 @@ export default function EventRegistrationsPage() {
             toast.error(err?.message || "Export failed.");
             setExportModal(prev => prev ? { ...prev, busy: false } : null);
         }
-    }, [exportModal, event, toast]);
+    }, [exportModal, event, toast, searchTerm]);
 
     const handleRemoveRegistration = async (registrationId: string, targetUserId: string) => {
+        if (!confirm('Remove this registration and associated invitations?')) return;
         setRemoving(prev => new Set([...prev, registrationId]));
         try {
             await removeEventRegistration(params.id!, targetUserId);
-            setRegistrations(prev => prev.filter(r => r.id !== registrationId));
-            toast.success("Registration removed and waitlist promoted.");
+            setRegistrations(await getEventRegistrations(params.id));
+            toast.success("Registration removed. Waitlist checked.");
         } catch (err) {
             toast.error(err instanceof Error ? err.message : "Failed to remove registration.");
         } finally {
@@ -72,7 +74,7 @@ export default function EventRegistrationsPage() {
         async function fetchData() {
             if (params.id) {
                 const [eventData, regsData] = await Promise.all([
-                    getEvent(params.id),
+                    manageEvent('list').then(d => d.events.find(e => e.id === params.id) || null).catch(() => null),
                     getEventRegistrations(params.id)
                 ]);
                 setEvent(eventData);
@@ -83,7 +85,7 @@ export default function EventRegistrationsPage() {
         fetchData();
     }, [params.id]);
 
-    const isTeamEvent = event?.minTeamSize && event.minTeamSize > 1;
+    const isTeamEvent = (event?.maxTeamSize || 1) > 1;
 
     const filteredRegistrations = registrations.filter(reg => {
         // Cancelled registrations are excluded; attended registrations stay
@@ -93,6 +95,7 @@ export default function EventRegistrationsPage() {
         const searchLower = searchTerm.toLowerCase();
         if (isTeamEvent) {
             return (
+                reg.teamMembers?.some(m => `${m.name} ${m.rollNo}`.toLowerCase().includes(searchLower)) ||
                 reg.teamName?.toLowerCase().includes(searchLower) ||
                 reg.userDetails.name.toLowerCase().includes(searchLower) ||
                 reg.userDetails.rollNo.toLowerCase().includes(searchLower)
@@ -105,50 +108,13 @@ export default function EventRegistrationsPage() {
         }
     });
 
-    const handleExportCSV = () => {
-        if (!event || registrations.length === 0) return;
-
-        let csvContent = "data:text/csv;charset=utf-8,";
-
-        if (isTeamEvent) {
-            csvContent += "Team Name,Leader Name,Leader Roll No,Leader Mobile,Members Count,Members,Status,Registered At\n";
-            registrations.forEach(reg => {
-                const membersStr = reg.teamMembers?.map(m => `${m.name} (${m.rollNo})`).join("; ") || "";
-                const row = [
-                    reg.teamName || "N/A",
-                    reg.userDetails.name,
-                    reg.userDetails.rollNo,
-                    reg.userDetails.mobile,
-                    (reg.teamMembers?.length || 0) + 1, // +1 for leader
-                    membersStr,
-                    reg.status,
-                    new Date(reg.registeredAt.seconds * 1000).toLocaleString()
-                ].map(field => `"${field}"`).join(",");
-                csvContent += row + "\n";
-            });
-        } else {
-            csvContent += "Name,Roll No,Class,Section,Mobile,Status,Registered At\n";
-            registrations.forEach(reg => {
-                const row = [
-                    reg.userDetails.name,
-                    reg.userDetails.rollNo,
-                    reg.userDetails.class,
-                    reg.userDetails.section,
-                    reg.userDetails.mobile,
-                    reg.status,
-                    new Date(reg.registeredAt.seconds * 1000).toLocaleString()
-                ].map(field => `"${field}"`).join(",");
-                csvContent += row + "\n";
-            });
-        }
-
-        const encodedUri = encodeURI(csvContent);
-        const link = document.createElement("a");
-        link.setAttribute("href", encodedUri);
-        link.setAttribute("download", `${event.title}_registrations.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+    const review = async (reg:EventRegistration,decision:'approve'|'waitlist') => {
+        if (!confirm(`${decision === 'approve' ? 'Approve' : 'Waitlist'} ${reg.teamName || reg.userDetails.name}?`)) return;
+        try {
+            await callRegistrationsApi('reviewRegistration',{eventId:params.id,registrationId:reg.id,decision});
+            setRegistrations(await getEventRegistrations(params.id));
+            toast.success('Registration updated.');
+        } catch (err) { toast.error(err instanceof Error ? err.message : 'Review failed.'); }
     };
 
     if (loading) {
@@ -169,7 +135,7 @@ export default function EventRegistrationsPage() {
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
                 <div>
                     <div className="flex items-center gap-4 mb-2">
-                        <Link href="/admin/events" className="w-10 h-10 flex items-center justify-center rounded-full bg-white/5 hover:bg-white/10 text-white transition-colors">
+                        <Link href="~/events" className="w-10 h-10 flex items-center justify-center rounded-full bg-white/5 hover:bg-white/10 text-white transition-colors">
                             <ArrowLeft size={18} />
                         </Link>
                         <div>
@@ -190,14 +156,14 @@ export default function EventRegistrationsPage() {
                         <Download size={16} /> Export
                     </button>
                     <Link
-                        href={`/admin/events/${event.id}/attendance`}
+                        href={`~/events/${event.id}/attendance`}
                         className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-gray-300 hover:bg-white/10 hover:text-white transition-colors"
                         title="View attendance"
                     >
                         Attendance
                     </Link>
                     <Link
-                        href={`/admin/events/${event.id}/feedback`}
+                        href={`~/events/${event.id}/feedback`}
                         className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-gray-300 hover:bg-white/10 hover:text-white transition-colors"
                         title="View feedback"
                     >
@@ -226,6 +192,15 @@ export default function EventRegistrationsPage() {
                 </div>
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-5 text-sm">
+                <p>{registrations.filter(r => r.approvalStatus === 'pending' && r.status === 'registered').length} awaiting approval</p>
+                <button className="p-3 rounded-lg bg-blue-600" onClick={async () => {
+                    const message = prompt('Update shown to participants when they open this event (replaces previous update)');
+                    if (!message?.trim()) return;
+                    try { const result = await manageEvent('notify',event.id,undefined,message); toast.success(`Posted to ${result.notified} registrations.`); }
+                    catch (err) { toast.error(err instanceof Error ? err.message : 'Update failed.'); }
+                }}>Post participant update</button>
+            </div>
             {/* Search */}
             <div className="mb-6 relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" size={20} />
@@ -344,6 +319,11 @@ export default function EventRegistrationsPage() {
                                         </>
                                     )}
                                     <td className="p-4 text-right text-gray-500 font-mono text-xs align-top">
+                                        <p className="mb-2 capitalize">{reg.status} · {reg.approvalStatus || 'approved'}</p>
+                                        <div className="flex gap-2 justify-end mb-2">
+                                            {(reg.status === 'waitlisted' || reg.approvalStatus === 'pending') && <button className="text-green-300 p-2" onClick={() => review(reg,'approve')}>Approve</button>}
+                                            {!['attended','waitlisted'].includes(reg.status) && <button className="text-amber-300 p-2" onClick={() => review(reg,'waitlist')}>Waitlist</button>}
+                                        </div>
                                         {reg.registeredAt?.seconds ? new Date(reg.registeredAt.seconds * 1000).toLocaleString() : 'N/A'}
                                     </td>
                                 </tr>

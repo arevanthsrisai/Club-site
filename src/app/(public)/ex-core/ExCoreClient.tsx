@@ -57,13 +57,9 @@ export default function ExCoreClient({ members }: { members: ExCoreMember[] }) {
 
     return (
         <div className="about-section min-h-screen pt-32 md:pt-36 pb-20 relative z-[1]">
-            <h1 className="sr-only">Ex-Core — former ReLU Core members &amp; Activators</h1>
 
             <div className="max-w-7xl mx-auto px-4 mb-16 text-center relative">
-                <h2 className="section-title text-4xl md:text-[3rem] mb-6 text-white uppercase tracking-[5px] md:tracking-[10px] font-bold relative break-words">
-                    Ex-Core
-                    <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full h-full bg-gradient-to-tr from-[#0099ff1a] via-[#0044ff1a] to-[#00ccff1a] blur-[40px] rounded-full -z-10 animate-[titleGlow_4s_ease-in-out_infinite pointer-events-none]" />
-                </h2>
+                <h1 className="public-title mb-6">Ex-Core</h1>
                 <p className="text-gray-400 max-w-2xl mx-auto">
                     The members who built ReLU before handing it on, by the academic years recorded in their tenure.
                 </p>
@@ -74,14 +70,14 @@ export default function ExCoreClient({ members }: { members: ExCoreMember[] }) {
             ) : (
                 yearGroups.map(group => (
                     <section key={group.year} className="mb-20 last:mb-8" aria-label={group.label}>
-                        <h3 className="section-title text-2xl md:text-3xl mb-10 text-transparent bg-clip-text bg-gradient-to-b from-blue-300 to-blue-600 uppercase tracking-[4px] md:tracking-[8px] font-bold text-center">
+                        <h2 className="section-title mb-8 px-4 text-2xl text-blue-200 md:text-3xl">
                             {group.label}
-                        </h3>
+                        </h2>
 
                         {/* Former CORE roles — full photo card, same as /about Core Team */}
                         {group.core.length > 0 && (
                             <div className="max-w-7xl mx-auto px-4">
-                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-8 justify-items-center">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 justify-items-center">
                                     {group.core.map(m => (
                                         <TeamMemberCard
                                             key={`${group.year}-${m.id}`}
@@ -125,7 +121,7 @@ export default function ExCoreClient({ members }: { members: ExCoreMember[] }) {
             )}
 
             {yearGroups.length === 0 && (
-                <div className="max-w-xl mx-auto text-center text-gray-600 text-sm flex items-center justify-center gap-2" aria-hidden="true">
+                <div className="max-w-xl mx-auto text-center text-gray-400 text-sm flex items-center justify-center gap-2" aria-hidden="true">
                     <History size={14} /> Former core members and activators appear here by tenure year.
                 </div>
             )}

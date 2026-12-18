@@ -28,11 +28,10 @@ describe('Media Authorization Security Review', () => {
             assert.ok(ALL_PERMISSION_IDS.includes('resources.manage'), 'resources.manage should be in permission catalog');
         });
 
-        test('resolveRolePermissions returns gallery.manage for legacy roles', () => {
+        test('resolveRolePermissions denies grants for legacy roles', () => {
             const legacyRole = { id: 'EventLead', permissions: undefined };
             const perms = resolveRolePermissions(legacyRole);
-            assert.ok(perms.includes('gallery.manage'), 'Legacy roles should have gallery.manage');
-            assert.ok(perms.includes('resources.manage'), 'Legacy roles should have resources.manage');
+            assert.deepStrictEqual(perms, []);
         });
 
         test('CTO role gets all permissions including gallery.manage', () => {

@@ -272,10 +272,12 @@ export async function PATCH(request: NextRequest) {
                 }
                 // A brand-new link moves that account under Ex-Core as well.
                 if (next && next !== prev) {
-                    await db.collection("admins").doc(next).set(
-                        { exCoreAt: Timestamp.now(), role: EX_CORE_ROLE.id },
-                        { merge: true },
-                    );
+                    await db.runTransaction(async tx => {
+                        const ref = db.collection('admins').doc(next);
+                        const member = await tx.get(ref);
+                        if (!member.exists || member.get('role') === 'CTO') throw new Error('CTO_MOVE_DENIED');
+                        tx.update(ref, {exCoreAt: Timestamp.now(),role:EX_CORE_ROLE.id});
+                    });
                     newLinkedAdminUid = next;
                 }
             }

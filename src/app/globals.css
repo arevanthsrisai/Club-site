@@ -3,217 +3,160 @@
 @tailwind utilities;
 
 :root {
-    --foreground-rgb: 255, 255, 255;
-    --background-start-rgb: 0, 0, 0;
-    --background-end-rgb: 0, 0, 0;
+    color-scheme: dark;
+    --foreground: #f5f7ff;
+    --background: #06070d;
+    --accent: #93c5fd;
+    --panel: #10131e;
+    --hairline: rgb(191 210 255 / 16%);
+    --header-clearance: 6.5rem;
+}
 
-    /* ---- ReLU design tokens ---- */
-    /* Surfaces: layered blacks; borders: hairlines; accent: blue→purple brand gradient. */
-    --surface: 255 255 255 / 0.05;
-    --surface-raised: 255 255 255 / 0.1;
-    --hairline: 255 255 255 / 0.1;
-    --accent: #6366f1; /* matches :focus-visible outline */
+html {
+    scroll-padding-top: var(--header-clearance);
+    scrollbar-color: #626981 var(--background);
 }
 
 body {
-    color: rgb(var(--foreground-rgb));
-    background: linear-gradient(to bottom,
-            transparent,
-            rgb(var(--background-end-rgb))) rgb(var(--background-start-rgb));
-    margin: 0;
-    padding: 0;
-    overflow-x: hidden;
-    position: relative;
-    /* font-family handled by Tailwind utility via layout.tsx variable */
+    color: var(--foreground);
+    background: var(--background);
 }
 
-
-/* --- Legacy Styles from styles.css --- */
-/* Kept minimal as we are moving towards Tailwind / React components */
-
-/* Keyframes for arbitrary animations if not covered by Tailwind config */
-@keyframes twinkle {
-
-    0%,
-    100% {
-        opacity: 0.2;
-        transform: scale(0.8);
-    }
-
-    50% {
-        opacity: 1;
-        transform: scale(1.2);
-    }
-}
-
-@keyframes shooting {
-    0% {
-        transform: translateX(-200px) translateY(-100px) rotate(35deg);
-        opacity: 0;
-    }
-
-    15% {
-        opacity: 1;
-    }
-
-    50% {
-        opacity: 1;
-    }
-
-    80% {
-        opacity: 0;
-    }
-
-    100% {
-        transform: translateX(calc(100vw + 200px)) translateY(calc(100vh + 100px)) rotate(35deg);
-        opacity: 0;
-    }
-}
-
-/* Star classes used by StarBackground.tsx */
+/* Finite, server-rendered sky: no timers, per-star nodes or repaint loop. */
 .stars {
     position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
+    inset: 0;
     pointer-events: none;
-    z-index: 0;
-    overflow: hidden;
+    background:
+        radial-gradient(ellipse 52% 62% at 38% 24%, #244cab26, transparent),
+        radial-gradient(ellipse 40% 54% at 68% 36%, #7548cb1c, transparent),
+        radial-gradient(circle at 67px 32px, #ebf6ff9e 0.65px, transparent 1.2px) 0 0 / 241px 193px,
+        radial-gradient(circle at 24px 73px, #a9bdff82 0.7px, transparent 1.4px) 0 0 / 173px 277px,
+        radial-gradient(circle at 87px 50px, #fafaff63 0.5px, transparent 1px) 0 0 / 137px 113px;
 }
 
-.star {
-    position: absolute;
-    background: white;
-    border-radius: 50%;
-    animation: twinkle var(--duration) ease-in-out infinite;
+/* Keep media and user-provided names, IDs and URLs within their column. */
+main, footer, .relu-modal {
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
-.star.small {
-    width: 1px;
-    height: 1px;
-}
+:where(h1, h2, h3) { text-wrap: balance; }
+:where(input, textarea, select) { min-width: 0; max-width: 100%; }
+:where(button:not(:disabled), a) { touch-action: manipulation; }
+.text-gray-500 { color: #99a3b8; }
 
-.star.medium {
-    width: 2px;
-    height: 2px;
-}
-
-.star.large {
-    width: 3px;
-    height: 3px;
-}
-
-.shooting-star {
-    position: absolute;
-    width: 150px;
-    height: 2px;
-    background: linear-gradient(90deg,
-            rgba(255, 255, 255, 0) 0%,
-            rgba(255, 255, 255, 0.4) 25%,
-            rgba(255, 255, 255, 0.8) 50%,
-            rgba(255, 255, 255, 0.4) 75%,
-            rgba(255, 255, 255, 0) 100%);
-    animation: shooting 2.5s ease-out infinite;
-    transform: rotate(35deg);
-    opacity: 0;
-    filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.8));
-}
-
-/* --- Custom Scrollbar --- */
-::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-}
-
-::-webkit-scrollbar-track {
-    background: #050505;
-}
-
-::-webkit-scrollbar-thumb {
-    background: #333;
-    border-radius: 5px;
-    border: 2px solid #050505;
-    transition: background 0.3s ease;
-}
-
-::-webkit-scrollbar-thumb:hover {
-    background: #555;
-}
-
-::-webkit-scrollbar-corner {
-    background: #050505;
-}
-
-/* Firefox Support */
-html {
-    scrollbar-width: thin;
-    scrollbar-color: #333 #050505;
-}
-
-/* Utility class for specific containers */
-.custom-scrollbar::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.2);
-    border-radius: 3px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.4);
-}
-
-/* --- Accessibility: Reduced Motion --- */
-@media (prefers-reduced-motion: reduce) {
-    .star,
-    .shooting-star {
-        animation: none !important;
+@media (max-width: 639px) {
+    input:is(.input, .text-sm, .text-xs), textarea:is(.input, .text-sm, .text-xs), select:is(.select, .text-sm, .text-xs) {
+        font-size: 1rem;
     }
+}
 
-    *,
-    *::before,
-    *::after {
+html:has(.relu-modal[open]) { overflow: hidden; }
+.relu-modal {
+    position: fixed;
+    inset: 0;
+    margin: 0;
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    color: var(--foreground);
+    background: transparent;
+    overscroll-behavior: contain;
+}
+.relu-modal[open] { display: flex; }
+.relu-modal::backdrop { background: rgb(2 4 12 / 82%); }
+.relu-modal > :first-child {
+    max-height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 1rem;
+}
+
+/* Reserve space for keyboard focus while consent controls cover the bottom. */
+html:has(.cookie-banner) { scroll-padding-bottom: min(46dvh, 13rem); }
+@media (min-width: 640px) {
+    html:has(.cookie-banner) { scroll-padding-bottom: min(46dvh, 9rem); }
+}
+
+.navigation-progress {
+    position: fixed;
+    inset: 0 0 auto;
+    height: 3px;
+    z-index: 100;
+    pointer-events: none;
+    background: linear-gradient(90deg, #60a5fa, #b39aff);
+    transform-origin: left;
+    animation: navigation-progress 8s cubic-bezier(.12,.74,.22,1) both;
+}
+@keyframes navigation-progress {
+    from { transform: scaleX(.06); }
+    to { transform: scaleX(.93); }
+}
+
+.custom-scrollbar { scrollbar-width: thin; }
+
+/* Respect reduced motion even when a utility includes a start delay. */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-delay: 0s !important;
         animation-duration: 0.01ms !important;
         animation-iteration-count: 1 !important;
+        transition-delay: 0s !important;
         transition-duration: 0.01ms !important;
         scroll-behavior: auto !important;
     }
 }
 
-/* --- Accessibility: Skip Link --- */
 .skip-link {
-    position: absolute;
-    top: -100%;
-    left: 16px;
-    z-index: 999;
-    padding: 12px 24px;
-    background: #1a1a2e;
-    color: #fff;
-    border: 2px solid #6366f1;
-    border-radius: 8px;
+    position: fixed;
+    top: 1rem;
+    left: 1rem;
+    z-index: 110;
+    padding: 0.75rem 1.25rem;
+    background: var(--panel);
+    border: 2px solid var(--accent);
+    border-radius: 0.75rem;
     font-weight: 700;
-    font-size: 14px;
-    text-decoration: none;
-    transition: top 0.15s ease;
+    transform: translateY(-200%);
+}
+.skip-link:focus { transform: none; }
+
+/* Keep outlines visible even on controls that reset pointer focus styles. */
+:focus-visible {
+    outline: 2px solid var(--accent) !important;
+    outline-offset: 3px;
+}
+@media (forced-colors: active) {
+    .text-transparent { color: CanvasText; }
+    :focus-visible { outline-color: Highlight !important; }
+    :is(button, .btn, [aria-current]) { border: 1px solid ButtonText; }
+    [aria-current], [aria-pressed="true"] { text-decoration: underline; }
 }
 
-.skip-link:focus {
-    top: 16px;
-}
-
-.lucide-fix:-moz-focusring {
-outline: 0;
-}
-
-/* ---- Design system primitives (@layer components) ---- */
 @layer components {
+    .public-title {
+        @apply font-bold tracking-tight text-white text-center px-4;
+        font-size: clamp(2rem, 1.3rem + 3.4vw, 3.75rem);
+        line-height: 1.12;
+    }
+    .public-title::after {
+        content: "";
+        display: block;
+        width: 3.5rem;
+        height: 3px;
+        margin: 1rem auto 0;
+        background: linear-gradient(90deg, #60a5fa, #b39aff);
+        border-radius: 2px;
+    }
+    .nav-item {
+        @apply inline-flex items-center justify-center gap-2 min-h-11 px-3 rounded-full text-sm font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white;
+    }
+    .nav-item[aria-current], .nav-item[aria-expanded="true"] {
+        @apply bg-blue-500/20 text-blue-200;
+        box-shadow: inset 0 0 0 1px rgb(147 197 253 / 25%);
+    }
     /* Card surfaces: one vocabulary for every panel in the app. */
     .surface {
         @apply bg-white/5 border border-white/10 rounded-2xl;
@@ -232,21 +175,20 @@ outline: 0;
 
     /* Buttons: single radius (rounded-xl), shared heights, states and focus. */
     .btn {
-        @apply inline-flex items-center justify-center gap-2 rounded-xl font-bold whitespace-nowrap
-            transition-all duration-200 focus-visible:ring-2 focus-visible:ring-blue-400
+        @apply inline-flex items-center justify-center gap-2 rounded-xl font-semibold text-center max-w-full
+            transition-colors duration-150
             disabled:opacity-60 disabled:cursor-not-allowed;
     }
     .btn-sm { @apply px-3 py-1.5 text-xs; }
-    .btn-md { @apply px-5 py-2.5 text-sm; }
-    .btn-lg { @apply px-8 py-3.5 text-base; }
+    .btn-md { @apply px-5 py-2.5 min-h-11 text-sm; }
+    .btn-lg { @apply px-6 py-3 text-base; }
     .btn-primary {
         @apply text-white bg-gradient-to-r from-blue-600 to-purple-600 shadow-lg shadow-blue-600/25
-            hover:from-blue-500 hover:to-purple-500 hover:shadow-xl hover:shadow-indigo-600/30
-            hover:-translate-y-0.5 active:translate-y-0;
+            hover:from-blue-700 hover:to-purple-700 active:brightness-90;
     }
     .btn-secondary {
-        @apply text-white bg-white/5 border border-white/15 backdrop-blur-sm
-            hover:bg-white/10 hover:border-white/25 hover:-translate-y-0.5 active:translate-y-0;
+        @apply text-white bg-white/5 border border-white/20
+            hover:bg-white/10 hover:border-white/30 active:bg-white/15;
     }
     .btn-ghost {
         @apply text-gray-300 hover:text-white hover:bg-white/5;
@@ -257,13 +199,13 @@ outline: 0;
 
     /* Inputs: matched heights with buttons; visible focus; readable placeholder. */
     .input {
-        @apply w-full bg-black/40 border border-white/10 rounded-xl py-2.5 px-4 text-white text-sm
-            placeholder:text-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/60;
+        @apply w-full bg-black/40 border border-slate-500 rounded-xl py-2.5 px-4 text-white text-sm
+            placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/60;
     }
     .input-icon { @apply pl-10; }
     .select {
-        @apply w-full bg-black/40 border border-white/10 rounded-xl py-2.5 px-4 text-white text-sm
-            focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/60 appearance-none cursor-pointer;
+        @apply w-full bg-black/40 border border-slate-500 rounded-xl py-2.5 px-4 text-white text-sm
+            focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/60 cursor-pointer;
     }
     .label {
         @apply block text-xs font-bold text-gray-400 uppercase tracking-wider mb-2;
@@ -276,11 +218,4 @@ outline: 0;
     .section-title {
         @apply text-3xl md:text-4xl font-bold text-white tracking-tight text-center;
     }
-}
-
-/* --- Accessibility: Focus Visible --- */
-*:focus-visible {
-    outline: 2px solid #6366f1;
-    outline-offset: 2px;
-    border-radius: 4px;
 }

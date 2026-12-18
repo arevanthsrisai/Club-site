@@ -60,11 +60,6 @@ export default function SignupPage() {
         }
 
         try {
-            // Race-safe duplicate guard: check our own collections before Auth
-            // state is mutated. Auth's email-already-in-use is a backstop.
-            const { assertEmailNotInUse } = await import("@/services/emails");
-            await assertEmailNotInUse(normalizedEmail);
-
             // Students get a 'users' profile; signUp() in lib/auth is for the admin flow.
             const { createUserWithEmailAndPassword, getAuth } = await import("firebase/auth");
             const { auth } = await import("@/lib/firebase");
@@ -84,7 +79,7 @@ export default function SignupPage() {
         } catch (err: any) {
             console.error(err);
             if (err.code === "auth/email-already-in-use" || err.message === "Email is already registered.") {
-                setError("Email is already registered.");
+                setError("Unable to create the account. Try signing in or resetting your password.");
             } else if (err.code === "auth/weak-password") {
                 setError("Password should be at least 6 characters.");
             } else {

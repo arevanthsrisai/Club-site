@@ -1,5 +1,5 @@
 import { db } from "@/lib/firebase";
-import { collection, addDoc, query, orderBy, Timestamp, onSnapshot, deleteDoc, doc, updateDoc } from "firebase/firestore";
+import { collection, addDoc, query, orderBy, serverTimestamp, Timestamp, onSnapshot, deleteDoc, doc, updateDoc } from "firebase/firestore";
 import { ContactMessage } from "@/types";
 
 // --- Messages API ---
@@ -7,7 +7,7 @@ import { ContactMessage } from "@/types";
 export async function saveMessage(data: Omit<ContactMessage, "id" | "timestamp">) {
     const docRef = await addDoc(collection(db, "messages"), {
         ...data,
-        timestamp: Timestamp.now()
+        timestamp: serverTimestamp()
     });
     return docRef.id;
 }
@@ -17,7 +17,7 @@ export function subscribeToMessages(callback: (messages: ContactMessage[]) => vo
     return onSnapshot(q, (snapshot) => {
         const messages = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() } as ContactMessage));
         callback(messages);
-    });
+    }, () => callback([]));
 }
 
 /**
@@ -99,4 +99,4 @@ export function recentUnsolved(messages: ContactMessage[], limit = 5): ContactMe
         .filter((m) => !m.solved)
         .sort((a, b) => (b.timestamp?.seconds ?? 0) - (a.timestamp?.seconds ?? 0))
         .slice(0, limit);
-}
+}

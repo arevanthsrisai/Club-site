@@ -8,14 +8,15 @@
  */
 import { useId, useState } from "react";
 import { AlertCircle, Asterisk, CalendarDays } from "lucide-react";
-import { FORM_LIMITS } from "@/lib/forms";
+import {searchFormStudents} from "@/services/forms";
+import { FORM_LIMITS, visibleFields, parseAttachment } from "@/lib/forms";
 import type { SubmissionErrors } from "@/lib/forms";
 import type { Form, FormField } from "@/types/forms";
 
 export type RendererValues = Record<string, string | number | boolean | string[]>;
 
 interface FormRendererProps {
-    form: Pick<Form, "fields">;
+    form: Pick<Form, "fields"> & {id?:string};
     values: RendererValues;
     errors: SubmissionErrors;
     onValueChange: (fieldId: string, value: string | number | boolean | string[]) => void;
@@ -27,10 +28,10 @@ interface FormRendererProps {
 export default function FormRenderer({ form, values, errors, onValueChange, onBlur, disabled }: FormRendererProps) {
     return (
         <div className="space-y-6" role="group" aria-label="Form fields">
-            {form.fields.map(field => (
+            {visibleFields(form.fields,values).map(field => field.type === "section" ? <div className="border-t border-white/20 pt-5" key={field.id}><h2 className="text-xl font-bold text-white break-words">{field.label}</h2><p className="text-sm text-gray-400">{field.helpText}</p></div> : (
                 <FieldInput
                     key={field.id}
-                    field={field}
+                    formId={form.id} field={field}
                     value={values[field.id]}
                     error={errors[field.id]}
                     onChange={v => onValueChange(field.id, v)}
@@ -43,8 +44,9 @@ export default function FormRenderer({ form, values, errors, onValueChange, onBl
 }
 
 function FieldInput({
-    field, value, error, onChange, onBlur, disabled,
+    formId, field, value, error, onChange, onBlur, disabled,
 }: {
+    formId?:string;
     field: FormField;
     value: string | number | boolean | string[] | undefined;
     error: string | undefined;
@@ -53,6 +55,9 @@ function FieldInput({
     disabled?: boolean;
 }) {
     const id = useId();
+    const [term,setTerm]=useState("");
+    const [notice,setNotice]=useState("");
+    const [students,setStudents]=useState<Awaited<ReturnType<typeof searchFormStudents>>>([]);
     const errId = `${id}-err`;
 
     const shell = "w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:border-blue-500/70 focus:ring-1 focus:ring-blue-500/40 disabled:opacity-50 transition-colors";
@@ -72,6 +77,32 @@ function FieldInput({
             </label>
             {field.helpText && <p id={`${id}-help`} className="text-xs text-gray-400 mb-2">{field.helpText}</p>}
 
+            {field.type === "time" && <input {...inputProps} type="time" className={shell} value={String(value ?? "")} onChange={e=>onChange(e.target.value)}/>}
+            {field.type === "student" && <div className="space-y-2">
+                <input {...inputProps} type="search" placeholder="Student name or roll number" className={shell} value={term} onChange={e=>{setTerm(e.target.value);setStudents([]);onChange("");}}/>
+                <button type="button" disabled={disabled || term.trim().length<2} className="rounded-lg bg-blue-600 px-3 py-2 text-white disabled:opacity-50" onClick={async()=>{
+                    setNotice("Searching…");
+                    try {if (!formId) {setNotice("Search is available on the published form.");return;} const list=await searchFormStudents(formId,term);setStudents(list);setNotice(list.length?"":"No matching students.");}
+                    catch {setNotice("Sign in to search, or try again later.");}
+                }}>Find student</button>
+                {value && <p className="text-sm text-blue-300 break-all">Selected: {String(value)}</p>}
+                {students.map(s=><button className="block w-full rounded-lg bg-white/10 p-3 text-left text-white" disabled={disabled} type="button" key={s.uid} onClick={()=>{setTerm(`${s.displayName} · ${s.rollNo}`);onChange(s.uid);setStudents([]);}}>{s.displayName} · {s.rollNo}</button>)}
+            </div>}
+            {field.type === "file" && <div>
+                <input {...inputProps} className={shell} type="file" accept=".pdf,.png" onChange={async e=>{
+                    const file=e.target.files?.[0];onChange("");setNotice("");
+                    if (!file) return;
+                    if (file.size>131072) {setNotice("File too large. Maximum 128 KiB.");return;}
+                    try {
+                        const bytes=new Uint8Array(await file.arrayBuffer());
+                        let binary="";for(const byte of bytes) binary+=String.fromCharCode(byte);
+                        const attachment=JSON.stringify({name:file.name.replace(/[^\w .()-]/g,"_"),base64:btoa(binary)});
+                        if (parseAttachment(attachment)) onChange(attachment);else setNotice("Select a valid PDF or PNG with a short filename.");
+                    } catch {setNotice("File unreadable. Please select it again.");}
+                }}/>
+                <p className="text-sm text-gray-400">PDF or PNG, 128 KiB maximum. {parseAttachment(value)?.name}</p>
+            </div>}
+            {notice && <p className="text-sm text-amber-300" role="status">{notice}</p>}
             {field.type === "shortText" && (
                 <input
                     {...inputProps}
@@ -129,7 +160,7 @@ function FieldInput({
             )}
             {field.type === "date" && (
                 <div className="relative cursor-pointer" onClick={e => {
-                    e.currentTarget.querySelector<HTMLInputElement>('input[type="date"]')?.showPicker();
+                    e.currentTarget.querySelector<HTMLInputElement>('input[type="date"]')?.showPicker?.();
                 }}>
                     <input
                         {...inputProps}
@@ -142,7 +173,7 @@ function FieldInput({
                         type="button"
                         onClick={e => {
                             e.stopPropagation();
-                            e.currentTarget.parentElement?.querySelector<HTMLInputElement>('input[type="date"]')?.showPicker();
+                            e.currentTarget.parentElement?.querySelector<HTMLInputElement>('input[type="date"]')?.showPicker?.();
                         }}
                         aria-label="Open date picker"
                         className="absolute left-3 top-1/2 -translate-y-1/2 p-1 text-gray-500 hover:text-white transition-colors"
@@ -158,7 +189,7 @@ function FieldInput({
                     value={typeof value === "string" ? value : ""}
                     onChange={e => onChange(e.target.value)}
                 >
-                    <option value="" disabled className="bg-gray-900 text-gray-400">{field.placeholder || "Select an option…"}</option>
+                    <option value="" className="bg-gray-900 text-gray-400">{field.placeholder || "Select an option…"}</option>
                     {field.options?.map(opt => (
                         <option key={opt} value={opt} className="bg-gray-900 text-white">{opt}</option>
                     ))}
@@ -192,7 +223,7 @@ function FieldInput({
                     })}
                 </fieldset>
             )}
-            {field.type === "checkbox" && (
+            {(field.type === "checkbox" || field.type === "terms") && (
                 <label className="flex items-start gap-3 rounded-xl bg-white/5 border border-white/10 px-4 py-3 cursor-pointer hover:bg-white/10 transition-colors">
                     <input
                         type="checkbox"

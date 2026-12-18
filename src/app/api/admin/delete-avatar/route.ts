@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAdminContext, unauthorized, forbidden } from '@/lib/serverAuthz';
 import { getStorageConfig, deleteObjectPermanent } from '@/lib/objectStorage';
-import { validateKey, validateLegacyRootKey } from '@/lib/storageValidation';
+import { validateKey } from '@/lib/storageValidation';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,8 +27,8 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
     }
     const key = typeof body?.key === 'string' ? body.key : '';
-    // Accept both namespaced keys and legacy root-level keys
-    if (!key || (!validateKey(key) && !validateLegacyRootKey(key))) {
+    const parts = key.replace(/^\//, '').split('/');
+    if (!validateKey(key) || parts.length !== 3 || !['profiles', 'avatars', 'team_profiles'].includes(parts[0]) || parts[1] !== ctx.uid) {
         return NextResponse.json({ error: 'Invalid storage key.' }, { status: 400 });
     }
 

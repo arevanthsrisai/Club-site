@@ -18,6 +18,8 @@ export interface UploadOutcome extends VideoProcessingInfo {
     /** Server-generated object key (gallery/<eventId>/<uuid>-<name><ext>) */
     key: string;
     storedSize?: number;
+    contentType?: string;
+    blurDataURL?: string;
     /** Video-only extras */
     thumbnailKey?: string;
     originalKey?: string;
@@ -65,6 +67,8 @@ export async function uploadGalleryMedia(
                     url: json.url,
                     key: json.key,
                     storedSize: json.storedSize,
+                    contentType: json.contentType,
+                    blurDataURL: json.blurDataURL,
                     processingStatus: json.processingStatus === "partial" ? "partial" : "done",
                     processingError: json.processingError,
                     thumbnailKey: json.thumbnailKey,

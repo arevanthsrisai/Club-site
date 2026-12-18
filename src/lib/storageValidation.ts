@@ -20,8 +20,9 @@ const B2_KEY_RE = /^\/?(alumini|gallery|avatars|profiles|team_profiles|resources
  * Pure function — no server-side dependencies.
  */
 export function validateKey(key: string): boolean {
-    if (!key) return false;
-    return B2_KEY_RE.test(key);
+    if (typeof key !== "string" || key.length > 1024) return false;
+    // A terminal dot segment can be normalized by URL-based storage clients.
+    return B2_KEY_RE.test(key) && !key.endsWith("/.") && !key.endsWith("/..");
 }
 
 /**
@@ -33,6 +34,26 @@ export function validateKey(key: string): boolean {
  * Pattern: /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}-[\w.-]+$/
  */
 export function validateLegacyRootKey(key: string): boolean {
-    if (!key) return false;
+    if (typeof key !== "string" || key.length > 1024) return false;
     return /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}-[\w.-]+$/.test(key);
+}
+
+/** Includes old flat gallery/ keys; keep the original slash for exact B2 lookups. */
+export function isGalleryObjectKey(key: string): boolean {
+    return validateKey(key) && /^\/?gallery\//.test(key);
+}
+
+/** Do not interpret arbitrary external URL query parameters as local storage keys. */
+export function extractMediaKey(value: unknown, requestUrl: string): string | null {
+    if (typeof value !== "string" || !value || value.length > 4096) return null;
+    if (!value.includes("?")) return value;
+    try {
+        const origin = new URL(requestUrl).origin;
+        const url = new URL(value, origin);
+        if (url.origin !== origin || url.username || url.password || url.pathname !== "/api/gallery/media") return null;
+        const keys = url.searchParams.getAll("key");
+        return keys.length === 1 ? keys[0] : null;
+    } catch {
+        return null;
+    }
 }

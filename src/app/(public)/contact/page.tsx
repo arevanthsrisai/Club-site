@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { saveMessage } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { saveMessage } from "@/services/messages";
 import { auth } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { Mail, MapPin, Send, Loader2, CheckCircle, AlertCircle, ArrowRight } from "lucide-react";
@@ -21,13 +22,27 @@ export default function ContactPage() {
     const [status, setStatus] = useState<'idle' | 'success' | 'error'>('idle');
     const [errorMessage, setErrorMessage] = useState("Failed to send message. Please try again later.");
 
+    const sendAnother = useRef<HTMLButtonElement>(null);
+    const nameField = useRef<HTMLInputElement>(null);
+    const sent = useRef(false);
+    useEffect(() => {
+        if (status === 'success') {
+            sent.current = true;
+            sendAnother.current?.focus();
+        } else if (sent.current) {
+            sent.current = false;
+            nameField.current?.focus();
+        }
+    }, [status]);
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setLoading(true);
         setStatus('idle');
 
         // Client-side rate limiting: 60-second cooldown between submissions
-        const lastSubmission = localStorage.getItem('relu_contact_last_sent');
+        let lastSubmission: string | null = null;
+        try { lastSubmission = localStorage.getItem('relu_contact_last_sent'); } catch { /* Storage disabled */ }
         if (lastSubmission) {
             const elapsed = Date.now() - parseInt(lastSubmission, 10);
             if (elapsed < 60000) {
@@ -49,7 +64,7 @@ export default function ContactPage() {
 
         try {
             await saveMessage(formData);
-            localStorage.setItem('relu_contact_last_sent', Date.now().toString());
+            try { localStorage.setItem('relu_contact_last_sent', Date.now().toString()); } catch { /* Storage disabled */ }
             setStatus('success');
             setFormData({ name: "", email: "", subject: "", message: "" });
         } catch (error) {
@@ -65,40 +80,40 @@ export default function ContactPage() {
         <div className="min-h-screen pt-32 md:pt-36 pb-20 px-4">
             <div className="max-w-6xl mx-auto">
                 {/* Header */}
-                <div className="text-center mb-16 animate-in slide-in-from-bottom-5">
-                    <h1 className="text-4xl md:text-6xl font-black mb-6 bg-clip-text text-transparent bg-gradient-to-r from-blue-400 via-purple-500 to-pink-500">
+                <div className="mb-10 text-center sm:mb-14">
+                    <h1 className="public-title mb-4">
                         Get in Touch
                     </h1>
-                    <p className="text-xl text-gray-400 max-w-2xl mx-auto leading-relaxed">
+                    <p className="text-base sm:text-lg text-gray-400 max-w-2xl mx-auto leading-relaxed">
                         Questions about events, workshops or joining the club? Send us a message below or email us directly.
                     </p>
                 </div>
 
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-24">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-12">
                     {/* Contact Info */}
-                    <div className="space-y-12 animate-in slide-in-from-left-5 delay-100">
+                    <div className="space-y-6">
                         {/* Info Cards */}
                         <div className="space-y-6">
-                            <div className="flex items-start gap-6 p-6 rounded-2xl bg-white/5 border border-white/10 hover:bg-white/10 transition-colors group">
-                                <div className="w-12 h-12 bg-blue-500/20 rounded-xl flex items-center justify-center text-blue-400 group-hover:scale-110 transition-transform">
+                            <div className="flex items-start gap-3 p-4 sm:gap-5 sm:p-6 surface">
+                                <div className="size-10 shrink-0 bg-blue-500/20 rounded-xl flex items-center justify-center text-blue-400 ">
                                     <Mail size={24} />
                                 </div>
                                 <div>
-                                    <h3 className="text-xl font-bold text-white mb-1">Email Us</h3>
+                                    <h2 className="text-xl font-bold text-white mb-1">Email Us</h2>
                                     <p className="text-gray-400 mb-2">For general inquiries and support</p>
                                     <div className="flex flex-col gap-1">
-                                        <a href="mailto:reluavv@gmail.com" className="text-blue-400 hover:text-blue-300 font-mono">reluavv@gmail.com</a>
-                                        <a href="mailto:reluclub@av.amrita.edu" className="text-blue-400 hover:text-blue-300 font-mono">reluclub@av.amrita.edu</a>
+                                        <a href="mailto:reluavv@gmail.com" className="text-blue-400 hover:text-blue-300 text-sm sm:text-base font-mono [overflow-wrap:anywhere]">reluavv@gmail.com</a>
+                                        <a href="mailto:reluclub@av.amrita.edu" className="text-blue-400 hover:text-blue-300 text-sm sm:text-base font-mono [overflow-wrap:anywhere]">reluclub@av.amrita.edu</a>
                                     </div>
                                 </div>
                             </div>
 
-                            <div className="flex items-start gap-6 p-6 rounded-2xl bg-white/5 border border-white/10 hover:bg-white/10 transition-colors group">
-                                <div className="w-12 h-12 bg-purple-500/20 rounded-xl flex items-center justify-center text-purple-400 group-hover:scale-110 transition-transform">
+                            <div className="flex items-start gap-3 p-4 sm:gap-5 sm:p-6 surface">
+                                <div className="size-10 shrink-0 bg-purple-500/20 rounded-xl flex items-center justify-center text-purple-400 ">
                                     <MapPin size={24} />
                                 </div>
                                 <div>
-                                    <h3 className="text-xl font-bold text-white mb-1">Visit Us</h3>
+                                    <h2 className="text-xl font-bold text-white mb-1">Visit Us</h2>
                                     <p className="text-gray-400">
                                         ReLU, Technical Club<br />
                                         Amrita Vishwa Vidyapeetham<br />
@@ -111,31 +126,32 @@ export default function ContactPage() {
 
                         {/* Sign-up prompt — only for visitors who are not signed in */}
                         {!signedIn && (
-                            <div className="p-8 rounded-3xl bg-gradient-to-br from-blue-900/20 to-purple-900/20 border border-white/10">
-                                <h3 className="text-2xl font-bold text-white mb-4">Join the Community</h3>
+                            <div className="p-5 sm:p-6 rounded-2xl bg-gradient-to-br from-blue-900/20 to-purple-900/20 border border-white/10">
+                                <h2 className="text-2xl font-bold text-white mb-4">Join the Community</h2>
                                 <p className="text-gray-400 mb-6">
                                     Create an account with your college email to register for events and workshops.
                                 </p>
-                                <a
+                                <Link
                                     href="/auth/signup"
                                     className="inline-flex items-center gap-2 text-white font-bold bg-white/10 hover:bg-white/20 px-4 py-2 rounded-lg transition-colors"
                                 >
                                     Get Started <ArrowRight size={16} />
-                                </a>
+                                </Link>
                             </div>
                         )}
                     </div>
 
                     {/* Contact Form */}
-                    <div className="bg-white/5 border border-white/10 rounded-3xl p-8 lg:p-10 animate-in slide-in-from-right-5 delay-200 backdrop-blur-sm relative overflow-hidden">
+                    <div className="surface relative self-start p-4 sm:p-7 lg:p-8">
 
                         {/* Status Overlays */}
                         {status === 'success' && (
-                            <div className="absolute inset-0 bg-black/90 z-20 flex flex-col items-center justify-center text-center p-8 animate-in fade-in zoom-in">
+                            <div className="flex min-h-72 flex-col items-center justify-center text-center" role="status">
                                 <CheckCircle size={64} className="text-green-500 mb-6" />
-                                <h3 className="text-2xl font-bold text-white mb-2">Message Sent!</h3>
+                                <h2 className="text-2xl font-bold text-white mb-2">Message Sent!</h2>
                                 <p className="text-gray-400 mb-8">We&apos;ve received your message and will get back to you shortly.</p>
                                 <button
+                                    ref={sendAnother}
                                     onClick={() => setStatus('idle')}
                                     className="px-6 py-2 bg-white/10 hover:bg-white/20 rounded-full text-white font-bold transition-colors"
                                 >
@@ -144,17 +160,17 @@ export default function ContactPage() {
                             </div>
                         )}
 
-                        <form onSubmit={handleSubmit} className="space-y-6 relative z-10">
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <form hidden={status === 'success'} aria-label="Contact the club" aria-busy={loading} onSubmit={handleSubmit} className="space-y-6">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-5">
                                 <div className="space-y-2">
                                     <label htmlFor="contact-name" className="text-sm font-bold text-gray-400 uppercase tracking-wider">Name</label>
                                     <input
-                                        id="contact-name"
+                                        id="contact-name" ref={nameField} autoComplete="name"
                                         type="text"
                                         required
                                         maxLength={100}
-                                        className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all placeholder:text-gray-600"
-                                        placeholder="John Doe"
+                                        className="input text-base"
+                                        placeholder="Your full name"
                                         value={formData.name}
                                         onChange={e => setFormData({ ...formData, name: e.target.value })}
                                     />
@@ -162,11 +178,11 @@ export default function ContactPage() {
                                 <div className="space-y-2">
                                     <label htmlFor="contact-email" className="text-sm font-bold text-gray-400 uppercase tracking-wider">Email</label>
                                     <input
-                                        id="contact-email"
+                                        id="contact-email" autoComplete="email"
                                         type="email"
                                         required
-                                        className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all placeholder:text-gray-600"
-                                        placeholder="john@example.com"
+                                        className="input text-base"
+                                        placeholder="you@example.com"
                                         value={formData.email}
                                         onChange={e => setFormData({ ...formData, email: e.target.value })}
                                     />
@@ -180,7 +196,7 @@ export default function ContactPage() {
                                     type="text"
                                     required
                                     maxLength={200}
-                                    className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all placeholder:text-gray-600"
+                                    className="input text-base"
                                     placeholder="What's this about?"
                                     value={formData.subject}
                                     onChange={e => setFormData({ ...formData, subject: e.target.value })}
@@ -194,7 +210,7 @@ export default function ContactPage() {
                                     required
                                     rows={5}
                                     maxLength={2000}
-                                    className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all placeholder:text-gray-600 resize-none"
+                                    className="input text-base resize-y"
                                     placeholder="Tell us about it..."
                                     value={formData.message}
                                     onChange={e => setFormData({ ...formData, message: e.target.value })}
@@ -211,10 +227,10 @@ export default function ContactPage() {
                             <button
                                 type="submit"
                                 disabled={loading}
-                                className="w-full py-4 bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-bold rounded-xl transition-all shadow-lg shadow-blue-900/20 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed group"
+                                className="btn btn-primary btn-lg w-full group"
                             >
                                 {loading ? (
-                                    <Loader2 className="animate-spin" />
+                                    <><Loader2 aria-hidden="true" className="animate-spin" /> Sending…</>
                                 ) : (
                                     <>
                                         Send Message <Send size={18} className="group-hover:translate-x-1 transition-transform" />

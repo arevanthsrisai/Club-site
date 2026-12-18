@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
-import { Outfit, Space_Grotesk } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { APP_METADATA } from "@/lib/constants";
 import Providers from "./providers";
 
 
-const outfit = Outfit({ subsets: ["latin"], variable: "--font-outfit" });
-const spaceGrotesk = Space_Grotesk({ subsets: ["latin"], variable: "--font-space" });
+const outfit = localFont({ src: "../../node_modules/@fontsource-variable/outfit/files/outfit-latin-wght-normal.woff2", display: "swap", weight: "100 900", variable: "--font-outfit" });
+const spaceGrotesk = localFont({ src: "../../node_modules/@fontsource-variable/space-grotesk/files/space-grotesk-latin-wght-normal.woff2", display: "swap", weight: "300 700", variable: "--font-space" });
 
 export const metadata: Metadata = {
     metadataBase: new URL(APP_METADATA.SITE_URL),
@@ -25,7 +25,7 @@ export const metadata: Metadata = {
         siteName: "ReLU",
         images: [
             {
-                url: "/images/hero-logo.png",
+                url: APP_METADATA.OG_IMAGE,
                 width: 800,
                 height: 600,
             },
@@ -37,7 +37,7 @@ export const metadata: Metadata = {
         card: "summary_large_image",
         title: "ReLU - AI&ML Club",
         description: "Refining Logic and Unleashing AI.",
-        images: ["/images/hero-logo.png"],
+        images: [APP_METADATA.OG_IMAGE],
     },
 };
 
@@ -50,8 +50,6 @@ export default async function RootLayout({
     await connection();
     return (
         <html lang="en">
-            <head>
-            </head>
             <body className={`${outfit.variable} ${spaceGrotesk.variable} font-sans`}>
                 <Providers>
                     {children}

@@ -6,9 +6,11 @@ import { getEvents, getEventGallery, addToGallery, deleteFromGallery, logActivit
 import { uploadGalleryMedia, checkStorageConfigured, isVideoProcessingOutcome, type UploadOutcome } from "@/lib/galleryUpload";
 import { Event } from "@/types";
 import { ArrowLeft, Trash2, Upload, Play, Image as ImageIcon, CloudOff, Sparkles, Loader2, CloudUpload, X, RotateCcw, AlertCircle, CheckCircle2 } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/admin/Workspace";
 import PageHeader from "@/components/ui/PageHeader";
-import Image from "next/image";
+import { MediaImage } from "@/components/gallery/GalleryMedia";
+import GalleryVideo from "@/components/gallery/GalleryVideo";
+import { mediaUrl } from "@/lib/mediaVariants";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/components/ui/Toast";
 
@@ -73,14 +75,11 @@ export default function EventGalleryManager() {
             .catch(() => setStorageConfigured(false));
     }, [eventId, loadData]);
 
-    // Revoke every preview object URL when the page unmounts.
+    const fingerprints = useRef(new Map<string, string>());
+    const previews = useRef(new Set<string>());
     useEffect(() => {
-        return () => {
-            setQueue(items => {
-                items.forEach(i => i.previewUrl && URL.revokeObjectURL(i.previewUrl));
-                return items;
-            });
-        };
+        const active = previews.current;
+        return () => { active.forEach(url => URL.revokeObjectURL(url)); active.clear(); };
     }, []);
 
     /** Client-side kind detection is a UX hint only; the server sniffs magic bytes. */
@@ -108,16 +107,13 @@ export default function EventGalleryManager() {
                 toast.warning(`"${file.name}" is empty — skipped.`);
                 continue;
             }
-            // Cross-queue duplicate protection: same name+size already queued or recently completed.
-            if (queue.some(q => q.file.name === file.name && q.file.size === file.size && q.status !== "failed")) {
-                toast.info(`"${file.name}" is already in the queue.`);
-                continue;
-            }
+            const previewUrl = kind === "image" ? URL.createObjectURL(file) : "";
+            if (previewUrl) previews.current.add(previewUrl);
             items.push({
                 id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
                 file,
                 kind,
-                previewUrl: kind === "image" ? URL.createObjectURL(file) : "",
+                previewUrl,
                 status: "queued",
                 progress: 0,
             });
@@ -128,7 +124,7 @@ export default function EventGalleryManager() {
     const removeFromQueue = (id: string) =>
         setQueue(q => q.filter(item => {
             if (item.id !== id) return true;
-            if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+            if (item.previewUrl) { previews.current.delete(item.previewUrl); URL.revokeObjectURL(item.previewUrl); }
             if (item.status === "uploading" || item.status === "saving") {
                 item.controller?.abort();
             }
@@ -138,7 +134,10 @@ export default function EventGalleryManager() {
     const clearFinished = () =>
         setQueue(q => q.filter(item => {
             if (item.status === "completed") {
-                if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+                for (const [hash, owner] of fingerprints.current) {
+                    if (owner === item.id) fingerprints.current.delete(hash);
+                }
+                if (item.previewUrl) { previews.current.delete(item.previewUrl); URL.revokeObjectURL(item.previewUrl); }
                 return false;
             }
             return true;
@@ -159,23 +158,35 @@ export default function EventGalleryManager() {
             for (const item of toStart) {
                 if (cancelled || pausedRef.current) return;
                 patchItem(item.id, { status: "uploading", progress: 0 });
-                runUpload(item.id, item.file, item.kind);
+                runUpload(item.id, item.file, item.kind, item.outcome);
             }
         })();
         return () => { cancelled = true; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [queue, processing]);
+    }, [queue, processing, batchPaused]);
 
-    const runUpload = async (id: string, file: File, kind: "image" | "video") => {
+    const runUpload = async (id: string, file: File, hint: "image" | "video", previous?: UploadOutcome) => {
         if (!event) return;
         const controller = new AbortController();
         patchItem(id, { controller });
         try {
+            // Bound hashing to the upload worker slots. Same names/sizes are not proof of identity.
+            if (crypto.subtle && !previous) {
+                const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+                const fingerprint = Array.from(new Uint8Array(digest)).join("-");
+                if (fingerprints.current.has(fingerprint)) {
+                    toast.info(`"${file.name}" duplicates another file in this queue.`);
+                    removeFromQueue(id);
+                    return;
+                }
+                fingerprints.current.set(fingerprint, id);
+            }
             // 1) bytes → B2 via the admin-token route; progress = transfer.
-            const outcome = await uploadGalleryMedia(file, event.id, pct => patchItem(id, { progress: pct }));
+            const outcome = previous ?? await uploadGalleryMedia(file, event.id, pct => patchItem(id, { progress: pct }));
 
             // 2) metadata → Firestore; "saving" until the doc write lands.
-            patchItem(id, { status: "saving", progress: 100 });
+            patchItem(id, { status: "saving", progress: 100, outcome });
+            const kind = outcome.contentType ? (outcome.contentType.startsWith("video/") ? "video" : "image") : hint;
             if (outcome.processingStatus === "partial") {
                 toast.warning(`${file.name}: stored, but ${outcome.processingError ?? "processing was incomplete"}.`);
             }
@@ -186,18 +197,22 @@ export default function EventGalleryManager() {
                 type: kind,
                 category: "event",
                 storageKey: outcome.key,
-                storedSize: outcome.storedSize,
+                ...(outcome.storedSize ? { storedSize: outcome.storedSize } : {}),
+                ...(outcome.blurDataURL ? { blurDataURL: outcome.blurDataURL } : {}),
                 ...(isVideoProcessingOutcome(outcome) && {
-                    thumbnailKey: outcome.thumbnailKey,
-                    originalKey: outcome.originalKey,
+                    ...(outcome.thumbnailKey ? { thumbnailKey: outcome.thumbnailKey } : {}),
+                    ...(outcome.originalKey ? { originalKey: outcome.originalKey } : {}),
                     processingStatus: outcome.processingStatus,
                     ...(outcome.processingError ? { processingError: outcome.processingError } : {}),
                 }),
             });
-            await logActivity(profile?.uid!, profile?.displayName || "Admin", `Uploaded ${kind} to gallery: ${event.title}`);
+            await logActivity(profile?.uid!, profile?.displayName || "Admin", `Uploaded ${kind} to gallery: ${event.title}`).catch(() => toast.warning("Uploaded, but activity logging failed."));
             patchItem(id, { status: "completed", outcome });
             loadData(); // keep gallery list fresh per completion
         } catch (error) {
+            for (const [hash, owner] of fingerprints.current) {
+                if (owner === id) fingerprints.current.delete(hash);
+            }
             const message = error instanceof Error ? error.message : "Upload failed.";
             // When the server has no object storage configured the upload would
             // nowhere to go by design: stop the whole batch with a clear reason
@@ -243,7 +258,7 @@ export default function EventGalleryManager() {
             <ImageIcon size={40} className="mx-auto text-gray-600 mb-4" />
             <h1 className="text-xl font-bold text-white mb-2">Event not found</h1>
             <p className="text-gray-400 text-sm mb-6">This gallery link points to an event that no longer exists.</p>
-            <Link href="/admin/gallery" className="text-blue-400 hover:text-blue-300 text-sm font-medium">Back to all galleries</Link>
+            <Link href="~/gallery" className="text-blue-400 hover:text-blue-300 text-sm font-medium">Back to all galleries</Link>
         </div>
     );
 
@@ -251,7 +266,7 @@ export default function EventGalleryManager() {
 
     return (
         <div className="max-w-6xl mx-auto text-white">
-            <Link href="/admin/gallery" className="inline-flex items-center gap-2 text-gray-400 hover:text-white mb-6 transition-colors">
+            <Link href="~/gallery" className="inline-flex items-center gap-2 text-gray-400 hover:text-white mb-6 transition-colors">
                 <ArrowLeft size={18} /> Back to Events
             </Link>
 
@@ -281,7 +296,7 @@ export default function EventGalleryManager() {
                     <Sparkles size={12} className={uploadBlocked ? "text-gray-500" : "text-blue-400"} />
                     {uploadBlocked
                         ? "Uploads unavailable — storage is not configured"
-                        : "Select many files at once, or drop them below · images & videos mixed · lossless compression for PNGs · videos normalized to H.264 MP4 with a poster thumbnail"}
+                        : "Select many files at once, or drop them below · images & videos mixed · responsive photo previews · videos normalized to H.264 MP4 with a poster thumbnail"}
                 </p>
 
                 {/* Drop zone */}
@@ -336,7 +351,7 @@ export default function EventGalleryManager() {
                                 )}
                             </div>
                             <div className="flex items-center gap-2">
-                                {inFlight && (
+                                {(inFlight || batchPaused) && (
                                     <button type="button" onClick={() => setBatchPaused(p => !p)} className="text-xs px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
                                         {batchPaused ? "Resume" : "Pause"}
                                     </button>
@@ -359,9 +374,9 @@ export default function EventGalleryManager() {
                                     <div className="w-14 h-10 rounded-md overflow-hidden bg-black/60 shrink-0 flex items-center justify-center" aria-hidden="true">
                                         {item.kind === "image" && item.previewUrl ? (
                                             // eslint-disable-next-line @next/next/no-img-element
-                                            <img src={item.previewUrl} alt="" className="w-full h-full object-cover" />
+                                            <img src={item.previewUrl} loading="lazy" decoding="async" alt="" className="w-full h-full object-cover" />
                                         ) : item.kind === "video" ? (
-                                            <video src={URL.createObjectURL(item.file)} muted className="w-full h-full object-cover" preload="metadata" />
+                                            <Play size={16} aria-hidden="true" />
                                         ) : (
                                             <ImageIcon size={14} />
                                         )}
@@ -417,30 +432,16 @@ export default function EventGalleryManager() {
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                     {gallery.map((media) => (
                         <figure key={media.id} className="relative group bg-white/5 rounded-xl overflow-hidden border border-white/10 aspect-square">
-                            {media.type === 'video' ? (
-                                media.thumbnailKey || media.src?.includes("key=") ? (
-                                    <div className="w-full h-full bg-black/60 relative">
-                                        {media.thumbnailKey ? (
-                                            <Image src={`/api/gallery/media?key=${encodeURIComponent(media.thumbnailKey)}`} alt={media.alt || "Video poster"} fill className="object-cover" sizes="(max-width: 1024px) 50vw, 25vw" />
-                                        ) : (
-                                            <div className="p-2 opacity-50">
-                                                <video src={media.src} className="w-full h-full object-cover" preload="metadata" aria-hidden="true" />
-                                            </div>
-                                        )}
-                                        <div className="absolute inset-0 flex items-center justify-center">
-                                            <Play size={30} className="text-white/70 drop-shadow" aria-hidden="true" />
-                                        </div>
-                                    </div>
-                                ) : (
-                                    <div className="w-full h-full flex items-center justify-center bg-black/60">
-                                        <Play size={32} className="text-white/60" />
-                                    </div>
-                                )
+                            {media.type === "video" ? (
+                                <div className="grid h-full items-center bg-black">
+                                    <GalleryVideo src={media.src} alt={media.alt || "Event video"}
+                                        poster={media.thumbnailKey ? mediaUrl(media.thumbnailKey) : undefined} />
+                                </div>
                             ) : (
-                                <Image src={media.src} alt={media.alt || "Gallery image"} fill sizes="(max-width: 1024px) 50vw, 25vw" className="object-cover" />
+                                <MediaImage {...media} alt={media.alt || "Gallery image"} sizes="(max-width: 1024px) 50vw, 25vw" className="h-full w-full object-cover" />
                             )}
 
-                            <div className="absolute inset-0 bg-black/80 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center justify-center gap-3">
+                            <div className="absolute right-1 top-1 flex items-center gap-1">
                                 <button
                                     onClick={() => handleDelete(media.id)}
                                     className="p-2.5 bg-red-600 rounded-full hover:bg-red-500 text-white transition-transform hover:scale-110"
@@ -454,8 +455,8 @@ export default function EventGalleryManager() {
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="p-2.5 bg-blue-600 rounded-full hover:bg-blue-500 text-white transition-transform hover:scale-110"
-                                    title="View original"
-                                    aria-label={`View original: ${media.alt || "gallery item"}`}
+                                    title="View full size"
+                                    aria-label={`View full size: ${media.alt || "gallery item"}`}
                                 >
                                     <ImageIcon size={16} />
                                 </a>

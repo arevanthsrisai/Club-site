@@ -15,7 +15,7 @@ export default function PublicLayout({
             </a>
             <StarBackground />
             <Navbar />
-            <main id="main-content" className="min-h-screen relative flex flex-col">
+            <main id="main-content" tabIndex={-1} className="min-h-svh relative flex flex-col">
                 {children}
             </main>
             <Footer />

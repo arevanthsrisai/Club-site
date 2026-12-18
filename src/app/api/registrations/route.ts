@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
-import { FieldValue, Timestamp, type DocumentReference, type DocumentData } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp, type Transaction, type DocumentReference, type DocumentData } from 'firebase-admin/firestore';
 import { verifyAuthToken } from '@/lib/serverAuth';
 import { getAdminFirestore } from '@/lib/firebaseAdmin';
 import { teamRegistrationSchema } from '@/lib/schemas';
 import { checkRateLimit } from '@/lib/rateLimit';
 import { getAdminContext, hasPermission, logServerActivity } from '@/lib/serverAuthz';
-import { countActiveParticipants } from '@/lib/registrationCapacity';
+import { countActiveParticipants, isPublished, registrationPhase } from '@/lib/registrationCapacity';
 
 // Students cannot write registrations, invitations or feedback directly (see firestore.rules).
 // Every student-side change goes through this route, which checks it against the caller's verified uid.
@@ -26,6 +26,7 @@ const db = () => getAdminFirestore();
 function text(body: Body, key: string): string {
     const value = body[key];
     if (typeof value !== 'string' || !value.trim()) throw new ApiError(`Missing ${key}`);
+    if (/Id$/.test(key) && !/^[a-zA-Z0-9_-]{1,500}$/.test(value)) throw new ApiError('Invalid identifier.');
     return value.trim();
 }
 
@@ -51,7 +52,7 @@ async function getEvent(eventId: string) {
 // The caller's registration for an event: their own doc as leader/individual, else a team they joined.
 async function findRegistration(eventId: string, uid: string): Promise<{ ref: DocumentReference; data: DocumentData } | null> {
     const own = await db().collection('registrations').doc(`${eventId}_${uid}`).get();
-    if (own.exists) return { ref: own.ref, data: own.data()! };
+    if (own.exists && own.data()?.eventId === eventId && own.data()?.userId === uid) return { ref: own.ref, data: own.data()! };
 
     const member = await db().collection('registrations')
         .where('eventId', '==', eventId)
@@ -59,140 +60,99 @@ async function findRegistration(eventId: string, uid: string): Promise<{ ref: Do
         .limit(1)
         .get();
     return member.empty ? null : { ref: member.docs[0].ref, data: member.docs[0].data() };
-}// Count participants who hold a real slot. Waitlisted registrations must not
-// consume capacity, otherwise a freed slot can never be offered to the list.
-async function capacityUsed(eventId: string): Promise<number> {
-    const snap = await db().collection('registrations').where('eventId', '==', eventId).get();
-    return countActiveParticipants(snap.docs.map(d => d.data()));
 }
-
-// Promote waitlisted registrations while real capacity remains. Returns how many
-// were promoted. Capacity is re-counted after each promotion so a multi-slot
-// removal (team) can free more than one place.
-async function promoteWaitlisted(eventId: string, event: DocumentData): Promise<number> {
-    if (!event.enableWaitlist || !event.maxParticipants) return 0;
-    const waitlisted = await getWaitlisted(eventId);
-    if (waitlisted.length === 0) return 0;
-
-    let remaining = event.maxParticipants - await capacityUsed(eventId);
+// A shared event revision serializes insertions even when the registration query
+// is empty. Every retry re-reads the clock, roster, event and linked invitation.
+type Row = { ref: DocumentReference; data: DocumentData };
+function includesUser(row: Row, uid: string) {
+    return row.data.userId === uid || row.data.participantIds?.includes(uid);
+}
+function eligible(event: DocumentData, profile?: DocumentData) {
+    if (!profile?.rollNo || !profile.mobile || !profile.class) throw new ApiError('A complete student profile is required.');
+    if (event.requireVerified && profile.isVerified !== true) throw new ApiError('A verified profile is required.', 403);
+    if (event.eligibleClasses?.length && !event.eligibleClasses.includes(String(profile.class).trim().toUpperCase())) {
+        throw new ApiError('Class not eligible for this event.', 403);
+    }
+    return profile;
+}
+function fits(event: DocumentData, rows: Row[], candidate: DocumentData) {
+    const active = rows.map(r => r.data).filter(r => r.status !== 'waitlisted' && r.status !== 'cancelled');
+    if (event.maxTeams && candidate.teamName && active.filter(r => r.teamName).length >= event.maxTeams) return false;
+    return !event.maxParticipants || countActiveParticipants([...active, {...candidate, status:'registered'}], event.minTeamSize || 1) <= event.maxParticipants;
+}
+function placement(event: DocumentData, memberCount: number) {
+    return {status: memberCount < (event.minTeamSize || 1) ? 'forming' : 'registered',
+        approvalStatus: event.requireApproval ? 'pending' : 'approved'};
+}
+function promote(tx: Transaction, event: DocumentData, rows: Row[]) {
+    if (!event.enableWaitlist || event.status === 'past') return 0;
     let promoted = 0;
-    for (const entry of waitlisted) {
-        if (remaining <= 0) break;
-        const participantCount = (entry.data.participantIds as string[] | undefined)?.length || 1;
-        if (participantCount > remaining) continue;
-        await db().collection('registrations').doc(entry.id).update({ status: 'registered' });
-        remaining -= participantCount;
-        promoted += 1;
+    for (const row of rows.filter(r => r.data.status === 'waitlisted' && !r.data.manualWaitlist)
+        .sort((a,b) => (a.data.registeredAt?.seconds || 0) - (b.data.registeredAt?.seconds || 0))) {
+        if (!fits(event, rows, row.data)) continue;
+        const update = placement(event, row.data.participantIds?.length || 1);
+        tx.update(row.ref, update);
+        Object.assign(row.data, update);
+        promoted++;
     }
     return promoted;
 }
-
-// Get all waitlisted registrations for an event, oldest first.
-async function getWaitlisted(eventId: string): Promise<{ id: string; data: DocumentData }[]> {
-    const snap = await db().collection('registrations')
-        .where('eventId', '==', eventId)
-        .where('status', '==', 'waitlisted')
-        .orderBy('registeredAt', 'asc')
-        .get();
-    return snap.docs.map(d => ({ id: d.id, data: d.data() }));
+async function roster<T>(eventId: string, change: (tx: Transaction, event: DocumentData, rows: Row[]) => Promise<T>, admin = false) {
+    const ref = db().collection('events').doc(eventId);
+    return db().runTransaction(async tx => {
+        const event = (await tx.get(ref)).data();
+        if (!event || !isPublished(event)) throw new ApiError('Event not found.', 404);
+        const snap = await tx.get(db().collection('registrations').where('eventId', '==', eventId));
+        const rows = snap.docs.map(d => ({ref:d.ref as DocumentReference, data:d.data()}));
+        const result = await change(tx, event, rows);
+        if (!admin && registrationPhase(event) !== 'open') throw new ApiError('Registrations are closed.');
+        tx.update(ref, {rosterRevision: FieldValue.increment(1)});
+        return result;
+    });
 }
-
-// --- Actions ---
-
 async function register(uid: string, body: Body) {
-    const eventId = text(body, 'eventId');
-    const profile = await getProfile(uid);
-    if (!profile.rollNo || !profile.mobile) throw new ApiError('Complete your profile before registering.');
-
-    const event = await getEvent(eventId);
-    if (event.registrationStatus !== 'open') throw new ApiError('Registrations are closed.');
-    if (await findRegistration(eventId, uid)) throw new ApiError('You are already registered for this event.');
-
-    const isTeamEvent = (event.maxTeamSize || 1) > 1;
-    let teamName: string | undefined;
-    if (isTeamEvent) {
-        const parsed = teamRegistrationSchema.safeParse({ teamName: typeof body.teamName === 'string' ? body.teamName.trim() : '' });
-        if (!parsed.success) throw new ApiError(parsed.error.issues[0].message);
-        teamName = parsed.data.teamName;
-
-        const existing = await db().collection('registrations').where('eventId', '==', eventId).get();
-        if (existing.docs.some(d => d.data().teamName?.trim().toLowerCase() === teamName!.toLowerCase())) {
-            throw new ApiError(`Team name "${teamName}" is already taken for this event.`);
+    const eventId = text(body,'eventId');
+    return roster(eventId, async (tx,event,rows) => {
+        const profile = eligible(event, (await tx.get(db().collection('users').doc(uid))).data());
+        if (rows.some(r => includesUser(r,uid))) throw new ApiError('You are already registered for this event.');
+        const ref = db().collection('registrations').doc(`${eventId}_${uid}`);
+        const entry: DocumentData = {
+            id:ref.id, eventId, userId:uid, participantIds:[uid], registeredAt:Timestamp.now(), ...placement(event,1),
+            userDetails:{name:profile.displayName || 'Unknown', rollNo:profile.rollNo, class:profile.class,
+                section:profile.section || 'Unknown', mobile:profile.mobile},
+        };
+        if (event.maxTeamSize > 1) {
+            const parsed = teamRegistrationSchema.safeParse({teamName:text(body,'teamName')});
+            if (!parsed.success) throw new ApiError(parsed.error.issues[0].message);
+            if (rows.some(r => r.data.teamName?.trim().toLowerCase() === parsed.data.teamName.toLowerCase())) throw new ApiError('Team name already taken.');
+            entry.teamName = parsed.data.teamName;
+            entry.teamMembers = [];
         }
-    }
-
-    // Max participants / waitlist enforcement
-    if (event.maxParticipants) {
-        const participantCount = await capacityUsed(eventId);
-        const remaining = event.maxParticipants - participantCount;
-        const spotsNeeded = isTeamEvent ? (event.maxTeamSize || 1) : 1;
-        if (remaining <= 0) {
-            if (event.enableWaitlist) {
-                const regId = `${eventId}_${uid}`;
-                await db().collection('registrations').doc(regId).create({
-                    id: regId,
-                    eventId,
-                    userId: uid,
-                    userDetails: {
-                        name: profile.displayName || 'Unknown',
-                        rollNo: profile.rollNo,
-                        class: profile.class || 'Unknown',
-                        section: profile.section || 'Unknown',
-                        mobile: profile.mobile,
-                    },
-                    registeredAt: Timestamp.now(),
-                    status: 'waitlisted' as const,
-                    participantIds: [uid],
-                    ...(isTeamEvent && { teamName, teamMembers: [] }),
-                });
-                return { registrationId: regId, waitlisted: true };
-            }
-            throw new ApiError('Event is full. Registrations are closed.');
+        if (!fits(event, rows, entry)) {
+            if (!event.enableWaitlist) throw new ApiError('Not enough places available.');
+            entry.status = 'waitlisted';
         }
-        if (remaining < spotsNeeded && !event.enableWaitlist) {
-            throw new ApiError(`Only ${remaining} spot(s) left for ${spotsNeeded} participant(s).`);
-        }
-    }
-
-    const regId = `${eventId}_${uid}`;
-    const status = isTeamEvent && (event.minTeamSize || 1) > 1 ? 'forming' : 'registered';
-    const registration = {
-        id: regId,
-        eventId,
-        userId: uid,
-        userDetails: {
-            name: profile.displayName || 'Unknown',
-            rollNo: profile.rollNo,
-            class: profile.class || 'Unknown',
-            section: profile.section || 'Unknown',
-            mobile: profile.mobile,
-        },
-        registeredAt: Timestamp.now(),
-        status,
-        participantIds: [uid],
-        ...(isTeamEvent && { teamName, teamMembers: [] }),
-    };
-
-    try {
-        await db().collection('registrations').doc(regId).create(registration);
-    } catch (error: any) {
-        if (error.code === 6) throw new ApiError('You are already registered for this event.'); // ALREADY_EXISTS
-        throw error;
-    }
-    return { registrationId: regId };
+        tx.create(ref,entry);
+        return {registrationId:ref.id, waitlisted:entry.status === 'waitlisted'};
+    });
 }
 
 async function searchStudents(uid: string, body: Body) {
+    const eventId = text(body,'eventId');
+    const event = await getEvent(eventId);
+    const team = (await db().collection('registrations').doc(`${eventId}_${uid}`).get()).data();
+    if (registrationPhase(event) !== 'open' || !team?.teamName || team.userId !== uid || team.eventId !== eventId) throw new ApiError('An active team is required.',403);
     const term = text(body, 'term');
     if (term.length < 2) return { students: [] };
     const lower = term.toLowerCase();
     const upper = term.toUpperCase();
 
-    // shortcut: scans the first 500 profiles; add a lowercase name/rollNo index if the user base grows past that.
-    const snap = await db().collection('users').limit(500).get();
-    const students = snap.docs
+    // Exact roll numbers also work beyond the bounded name scan.
+    const users = db().collection('users');
+    const [exact,snap] = await Promise.all([users.where('rollNo','==',upper).limit(10).get(), users.select('displayName','rollNo','photoURL').limit(500).get()]);
+    const students = Array.from(new Map([...exact.docs,...snap.docs].map(d => [d.id,d])).values())
         .filter(d => d.id !== uid)
-        .map(d => ({ uid: d.id, ...d.data() }) as { uid: string; displayName?: string; rollNo?: string; photoURL?: string })
+        .map(d => ({ ...d.data(), uid:d.id }) as { uid: string; displayName?: string; rollNo?: string; photoURL?: string })
         .filter(u => u.displayName?.toLowerCase().includes(lower) || u.rollNo?.toUpperCase().includes(upper))
         .slice(0, 20)
         // Only what the invite list shows; never email or mobile.
@@ -200,105 +160,70 @@ async function searchStudents(uid: string, body: Body) {
     return { students };
 }
 
-async function invite(uid: string, body: Body) {
-    const eventId = text(body, 'eventId');
-    const targetUserId = text(body, 'targetUserId');
-    if (targetUserId === uid) throw new ApiError('You are already on your team.');
-
-    const regRef = db().collection('registrations').doc(`${eventId}_${uid}`);
-    const reg = await regRef.get();
-    if (!reg.exists || !reg.data()!.teamName) throw new ApiError('Create your team first.');
-    const team = reg.data()!;
-
-    const event = await getEvent(eventId);
-    if (1 + (team.teamMembers?.length || 0) >= (event.maxTeamSize || 1)) throw new ApiError('Your team is already full.');
-
-    const inviteRef = db().collection('invitations').doc(`${eventId}_${targetUserId}`);
-    const existing = await inviteRef.get();
-    if (existing.exists) {
-        const status = existing.data()!.status;
-        if (status === 'accepted') throw new ApiError('This student is already on a team for this event.');
-        if (status === 'pending') throw new ApiError('This student already has a pending invitation for this event.');
-    }
-    if (await findRegistration(eventId, targetUserId)) throw new ApiError('This student is already registered for this event.');
-
-    const [sender, target] = await Promise.all([getProfile(uid), db().collection('users').doc(targetUserId).get()]);
-    if (!target.exists) throw new ApiError('Student not found.', 404);
-
-    await inviteRef.set({
-        id: inviteRef.id,
-        eventId,
-        eventTitle: event.title || '',
-        teamName: team.teamName,
-        registrationId: regRef.id,
-        senderId: uid,
-        senderName: sender.displayName || 'Unknown',
-        targetUserId,
-        targetName: target.data()!.displayName || 'Unknown',
-        targetRollNo: target.data()!.rollNo || '',
-        type: 'invite',
-        status: 'pending',
-        createdAt: Timestamp.now(),
+async function send(uid: string, body: Body, request: boolean) {
+    const eventId = text(body,'eventId');
+    const registrationId = request ? text(body,'registrationId') : `${eventId}_${uid}`;
+    return roster(eventId, async (tx,event,rows) => {
+        const team = rows.find(r => r.ref.id === registrationId)?.data;
+        if (!team?.teamName || (!request && team.userId !== uid) || team.status === 'cancelled') throw new ApiError('Team not found.');
+        const targetUserId = request ? team.userId : text(body,'targetUserId');
+        const studentId = request ? uid : targetUserId;
+        if (rows.some(r => includesUser(r,studentId))) throw new ApiError('Already registered for this event.');
+        if (team.participantIds.length >= event.maxTeamSize) throw new ApiError('Team is full.');
+        const pending = await tx.get(db().collection('invitations').where('registrationId','==',registrationId));
+        const open = pending.docs.filter(d => d.data().status === 'pending');
+        if (open.some(d => [d.data().senderId,d.data().targetUserId].includes(studentId))) throw new ApiError('An invitation is already pending.');
+        if (open.length >= event.maxTeamSize * 2) throw new ApiError('Resolve existing invitations first.');
+        const ref = db().collection('invitations').doc(request ? `${eventId}_${uid}_req_${registrationId}` : `${eventId}_${studentId}`);
+        if ((await tx.get(ref)).exists) throw new ApiError('This student already has an invitation.');
+        const sender = eligible(event,(await tx.get(db().collection('users').doc(uid))).data());
+        const target = eligible(event,(await tx.get(db().collection('users').doc(targetUserId))).data());
+        tx.create(ref,{id:ref.id,eventId,eventTitle:event.title,teamName:team.teamName,registrationId,
+            senderId:uid,senderName:sender.displayName || 'Student',targetUserId,targetName:target.displayName || 'Student',
+            targetRollNo:target.rollNo,type:request?'request':'invite',status:'pending',createdAt:Timestamp.now()});
+        if (request) tx.update(db().collection('registrations').doc(registrationId),{pendingRequests:FieldValue.arrayUnion(uid)});
     });
 }
+const invite = (uid: string, body: Body) => send(uid,body,false);
+const requestJoin = (uid: string, body: Body) => send(uid,body,true);
 
 async function respond(uid: string, body: Body) {
-    const invitationId = text(body, 'invitationId');
-    const response = body.response;
-    if (response !== 'accepted' && response !== 'rejected') throw new ApiError('Invalid response');
-
-    const invRef = db().collection('invitations').doc(invitationId);
-    const invSnap = await invRef.get();
-    if (!invSnap.exists) throw new ApiError('Invitation not found.', 404);
-    const inv = invSnap.data()!;
-    if (inv.targetUserId !== uid) throw new ApiError('This invitation is not addressed to you.', 403);
-    if (inv.status !== 'pending') throw new ApiError('This invitation has already been responded to.');
-
-    const isRequest = inv.type === 'request';
-    const newMemberId: string = isRequest ? inv.senderId : inv.targetUserId;
-    const regRef = db().collection('registrations').doc(inv.registrationId);
-
-    if (response === 'rejected') {
-        const batch = db().batch();
-        batch.delete(invRef);
-        if (isRequest) batch.update(regRef, { pendingRequests: FieldValue.arrayRemove(newMemberId) });
-        await batch.commit();
-        return;
-    }
-
-    if (await findRegistration(inv.eventId, newMemberId)) {
-        throw new ApiError(isRequest ? 'This student has already joined another team.' : 'You are already registered for this event.');
-    }
-    const event = await getEvent(inv.eventId);
-    const memberProfile = await db().collection('users').doc(newMemberId).get();
-
-    await db().runTransaction(async (tx) => {
-        const regSnap = await tx.get(regRef);
-        if (!regSnap.exists) throw new ApiError('The team registration no longer exists.');
-        const reg = regSnap.data()!;
-
-        const members = reg.teamMembers || [];
-        if (members.length + 2 > (event.maxTeamSize || 10)) throw new ApiError('This team is already full.');
-
-        const teamMembers = [...members, {
-            name: isRequest ? inv.senderName : inv.targetName,
-            rollNo: memberProfile.data()?.rollNo || 'Unknown',
-            userId: newMemberId,
-        }];
-        tx.update(regRef, {
-            teamMembers,
-            participantIds: FieldValue.arrayUnion(newMemberId),
-            pendingRequests: FieldValue.arrayRemove(newMemberId),
-            status: teamMembers.length + 1 >= (event.minTeamSize || 1) ? 'registered' : 'forming',
-        });
-        tx.update(invRef, { status: 'accepted', respondedAt: Timestamp.now() });
+    const ref = db().collection('invitations').doc(text(body,'invitationId'));
+    const initial = await ref.get();
+    if (initial.data()?.targetUserId !== uid) throw new ApiError('Invitation unavailable.',403);
+    return roster(initial.data()!.eventId, async (tx,event,rows) => {
+        const snapshot = await tx.get(ref);
+        const inv = snapshot.data();
+        if (!inv || inv.targetUserId !== uid || inv.status !== 'pending' || !snapshot.updateTime?.isEqual(initial.updateTime!)) throw new ApiError('Invitation changed. Refresh and try again.');
+        const team = rows.find(r => r.ref.id === inv.registrationId);
+        const request = inv.type === 'request';
+        const memberId = request ? inv.senderId : uid;
+        if (!team?.data.teamName || team.data.userId !== (request ? uid : inv.senderId)) throw new ApiError('Team no longer available.');
+        if (body.response === 'rejected') {
+            tx.delete(ref);
+            if (request) tx.update(team.ref,{pendingRequests:FieldValue.arrayRemove(memberId)});
+            return;
+        }
+        if (body.response !== 'accepted') throw new ApiError('Invalid response.');
+        if (rows.some(r => includesUser(r,memberId))) throw new ApiError('Already registered for this event.');
+        const profile = eligible(event,(await tx.get(db().collection('users').doc(memberId))).data());
+        const participantIds = [...team.data.participantIds, memberId];
+        if (participantIds.length > (event.maxTeamSize || 1) || team.data.status === 'cancelled') throw new ApiError('Team unavailable or full.');
+        const update = {...placement(event,participantIds.length),participantIds,
+            teamMembers:[...(team.data.teamMembers || []), {userId:memberId,name:profile.displayName || 'Student',rollNo:profile.rollNo}],
+            pendingRequests:FieldValue.arrayRemove(memberId)};
+        if (team.data.status === 'waitlisted') update.status = 'waitlisted';
+        else if (!fits(event,rows.filter(r => r !== team),{...team.data,...update})) throw new ApiError('Event is full.');
+        tx.update(team.ref,update);
+        tx.update(ref,{status:'accepted',respondedAt:Timestamp.now()});
     });
 }
 
 async function availableTeams(uid: string, body: Body) {
     const eventId = text(body, 'eventId');
     const event = await getEvent(eventId);
-    const maxSize = event.maxTeamSize || 10;
+    if (registrationPhase(event) !== 'open') throw new ApiError('Registrations are closed.');
+    const maxSize = event.maxTeamSize || 1;
 
     const snap = await db().collection('registrations').where('eventId', '==', eventId).get();
     const teams = snap.docs
@@ -313,206 +238,102 @@ async function availableTeams(uid: string, body: Body) {
     return { teams };
 }
 
-async function requestJoin(uid: string, body: Body) {
-    const eventId = text(body, 'eventId');
-    const registrationId = text(body, 'registrationId');
+async function leave(uid: string, body: Body, admin = false, leaderOnly = false) {
+    const eventId = text(body,'eventId');
+    return roster(eventId, async (tx,event,rows) => {
+        const reg = rows.find(r => includesUser(r,uid));
+        if (!reg || (body.leaderId && reg.data.userId !== body.leaderId)) throw new ApiError('Registration not found.',404);
+        const isTeam = Boolean(reg.data.teamName);
+        const isLeader = reg.data.userId === uid;
+        if (leaderOnly && (!isLeader || !isTeam)) throw new ApiError('Only leaders can delete teams.',403);
+        if (reg.data.status === 'attended' || Object.values(reg.data.attendance || {}).some(Boolean)) throw new ApiError('Cannot change a roster with attendance.');
+        const invites = await tx.get(db().collection('invitations').where('registrationId','==',reg.ref.id));
+        if (isTeam && !isLeader) {
+            const members = reg.data.teamMembers.filter((m: DocumentData) => m.userId !== uid);
+            const update = placement(event,members.length+1);
+            if (reg.data.status === 'waitlisted') update.status = 'waitlisted';
+            tx.update(reg.ref,{...update,teamMembers:members,participantIds:FieldValue.arrayRemove(uid)});
+            reg.data.participantIds = reg.data.participantIds.filter((id:string) => id !== uid);
+            invites.docs.filter(d => [d.data().senderId,d.data().targetUserId].includes(uid)).forEach(d => tx.delete(d.ref));
+            return {leftTeam: true, promoted:promote(tx,event,rows)};
+        }
+        // Individual or team leader
+        invites.forEach(d => tx.delete(d.ref));
+        tx.delete(reg.ref);
+        return {unregistered:true,promoted:promote(tx,event,rows.filter(r => r !== reg))};
+    },admin);
+}
+async function removeMember(uid:string,body:Body) {
+    const leader = text(body,'leaderId');
+    const member = text(body,'memberId');
+    if (leader === member || (uid !== leader && uid !== member)) throw new ApiError('Not allowed.',403);
+    return leave(member,body);
+}
+const unregister = (uid:string, body:Body) => leave(uid,body);
+const deleteTeam = (uid:string, body:Body) => leave(uid,body,false,true);
+const removeRegistration = (body:Body) => leave(text(body,'targetUserId'),body,true);
 
-    const regRef = db().collection('registrations').doc(registrationId);
-    const regSnap = await regRef.get();
-    if (!regSnap.exists || regSnap.data()!.eventId !== eventId || !regSnap.data()!.teamName) {
-        throw new ApiError('Team not found.', 404);
-    }
-    const team = regSnap.data()!;
-    const event = await getEvent(eventId);
-    const maxSize = event.maxTeamSize || 10;
-
-    if (await findRegistration(eventId, uid)) throw new ApiError('You are already registered for this event.');
-    if (team.pendingRequests?.includes(uid)) throw new ApiError('You have already requested to join this team.');
-    if (1 + (team.teamMembers?.length || 0) >= maxSize) throw new ApiError('This team is already full.');
-    if ((team.pendingRequests?.length || 0) >= maxSize) throw new ApiError('This team has too many pending requests.');
-
-    const profile = await getProfile(uid);
-    const inviteId = `${eventId}_${uid}_req_${registrationId}`;
-    const batch = db().batch();
-    batch.set(db().collection('invitations').doc(inviteId), {
-        id: inviteId,
-        eventId,
-        eventTitle: event.title || '',
-        teamName: team.teamName,
-        registrationId,
-        senderId: uid,
-        senderName: profile.displayName || 'Unknown',
-        targetUserId: team.userId,
-        targetName: team.userDetails?.name || 'Team Leader',
-        targetRollNo: team.userDetails?.rollNo || '',
-        type: 'request',
-        status: 'pending',
-        createdAt: Timestamp.now(),
-    });
-    batch.update(regRef, { pendingRequests: FieldValue.arrayUnion(uid) });
-    await batch.commit();
+async function review(body:Body) {
+    const id = text(body,'registrationId');
+    return roster(text(body,'eventId'),async (tx,event,rows) => {
+        const reg = rows.find(r => r.ref.id === id);
+        if (!reg || reg.data.status === 'attended' || Object.values(reg.data.attendance || {}).some(Boolean)) throw new ApiError('Registration unavailable or already attended.');
+        if (body.decision === 'waitlist') {
+            tx.update(reg.ref,{status:'waitlisted',manualWaitlist:true,approvalStatus:'pending'});
+            return {promoted:promote(tx,event,rows.filter(r => r !== reg))};
+        }
+        if (body.decision !== 'approve' || (reg.data.participantIds?.length || 1) < (event.minTeamSize || 1)) throw new ApiError('Team is incomplete or decision is invalid.');
+        if (!fits(event,rows.filter(r => r !== reg),reg.data)) throw new ApiError('Not enough places.');
+        tx.update(reg.ref,{status:'registered',manualWaitlist:false,approvalStatus:'approved'});
+        return {approved:true};
+    },true);
 }
 
-async function removeMember(uid: string, body: Body) {
-    const eventId = text(body, 'eventId');
-    const leaderId = text(body, 'leaderId');
-    const memberId = text(body, 'memberId');
-    if (uid !== leaderId && uid !== memberId) throw new ApiError('Only the team leader can remove other members.', 403);
-    if (memberId === leaderId) throw new ApiError('The leader cannot leave; delete the team instead.');
+const checkin = (uid:string, body:Body) => markAttendance(uid,body,false);
 
-    const regRef = db().collection('registrations').doc(`${eventId}_${leaderId}`);
-    const event = await getEvent(eventId);
-    // Both invites (target = member) and join requests (sender = member) for this team.
-    const invites = await db().collection('invitations').where('registrationId', '==', regRef.id).get();
-    const memberInvites = invites.docs.filter(d => d.data().targetUserId === memberId || d.data().senderId === memberId);
-
-    await db().runTransaction(async (tx) => {
-        const regSnap = await tx.get(regRef);
-        if (!regSnap.exists) throw new ApiError('Team not found', 404);
-        const teamMembers = (regSnap.data()!.teamMembers || []).filter((m: { userId?: string }) => m.userId !== memberId);
-
-        tx.update(regRef, {
-            teamMembers,
-            participantIds: FieldValue.arrayRemove(memberId),
-            status: teamMembers.length + 1 >= (event.minTeamSize || 1) ? 'registered' : 'forming',
-            [`attendance.${memberId}`]: FieldValue.delete(),
-            [`feedbackMap.${memberId}`]: FieldValue.delete(),
-        });
-        memberInvites.forEach(d => tx.delete(d.ref));
-    });
-}
-
-async function deleteTeam(uid: string, body: Body) {
-    const eventId = text(body, 'eventId');
-    const regRef = db().collection('registrations').doc(`${eventId}_${uid}`);
-    const invites = await db().collection('invitations').where('registrationId', '==', regRef.id).get();
-
-    const batch = db().batch();
-    batch.delete(regRef);
-    invites.docs.forEach(d => batch.delete(d.ref));
-    await batch.commit();
-}
-
-// Admin: remove any registration for an event, freeing a slot and promoting waitlisted.
-// Authorization lives in POST (events.manage); this helper is never reachable
-// from the student action table.
-async function removeRegistration(body: Body) {
-    const eventId = text(body, 'eventId');
-    const targetUid = text(body, 'targetUserId');
-
-    const reg = await findRegistration(eventId, targetUid);
-    if (!reg) throw new ApiError('No registration found for this user.', 404);
-
-    const event = await getEvent(eventId);
-    const isTeam = Boolean(reg.data.teamName);
-
-    // Delete associated invitations. A team registration owns all invitations
-    // tied to it; an individual registration only its own target invitations.
-    const invites = isTeam
-        ? await db().collection('invitations').where('registrationId', '==', reg.ref.id).get()
-        : await db().collection('invitations').where('eventId', '==', eventId).where('targetUserId', '==', targetUid).get();
-    const batch = db().batch();
-    invites.docs.forEach(d => batch.delete(d.ref));
-    batch.delete(reg.ref);
-    await batch.commit();
-
-    const promoted = await promoteWaitlisted(eventId, event);
-    return { removed: targetUid, promoted };
-}
-
-// Student: unregister themselves from an event.
-// A team member leaves only their own place; only the leader (or an individual)
-// removes the registration document itself. Previously ANY team member's
-// "Unregister" deleted the whole team.
-async function unregister(uid: string, body: Body) {
-    const eventId = text(body, 'eventId');
-
-    const reg = await findRegistration(eventId, uid);
-    if (!reg) throw new ApiError('You are not registered for this event.', 404);
-
-    const event = await getEvent(eventId);
-    const isTeam = Boolean(reg.data.teamName);
-    const isLeader = reg.data.userId === uid;
-
-    if (isTeam && !isLeader) {
-        // Both invite types for this member: invitations addressed to them and
-        // join requests they sent for this team.
-        const invites = await db().collection('invitations').where('registrationId', '==', reg.ref.id).get();
-        const mine = invites.docs.filter(d => d.data().targetUserId === uid || d.data().senderId === uid);
-
-        await db().runTransaction(async (tx) => {
-            const snap = await tx.get(reg.ref);
-            if (!snap.exists) throw new ApiError('You are not registered for this event.', 404);
-            const data = snap.data()!;
-            const teamMembers = (data.teamMembers || []).filter((m: { userId?: string }) => m.userId !== uid);
-            tx.update(reg.ref, {
-                teamMembers,
-                participantIds: FieldValue.arrayRemove(uid),
-                status: teamMembers.length + 1 >= (event.minTeamSize || 1) ? 'registered' : 'forming',
-                [`attendance.${uid}`]: FieldValue.delete(),
-                [`feedbackMap.${uid}`]: FieldValue.delete(),
-            });
-            mine.forEach(d => tx.delete(d.ref));
-        });
-        return { unregistered: true, leftTeam: true };
-    }
-
-    // Individual or team leader: remove the registration document.
-    const invites = isTeam
-        ? await db().collection('invitations').where('registrationId', '==', reg.ref.id).get()
-        : await db().collection('invitations').where('eventId', '==', eventId).where('targetUserId', '==', uid).get();
-    const batch = db().batch();
-    invites.docs.forEach(d => batch.delete(d.ref));
-    batch.delete(reg.ref);
-    await batch.commit();
-
-    await promoteWaitlisted(eventId, event);
-    return { unregistered: true, leftTeam: false };
-}
-
-async function checkin(uid: string, body: Body) {
-    const eventId = text(body, 'eventId');
-    const code = text(body, 'code');
+async function markAttendance(uid:string, body:Body, manual:boolean) {
+    const eventId = text(body,'eventId');
     const secretRef = db().collection('event_secrets').doc(eventId);
-
-    const secret = await secretRef.get();
-    if (!secret.exists || !secret.data()!.code) throw new ApiError('Attendance is not active for this event');
-    if ((secret.data()!.failures?.[uid] || 0) >= MAX_CHECKIN_FAILURES) {
-        throw new ApiError('Too many incorrect attempts. Ask an organiser to restart attendance.', 429);
-    }
-    if (code !== secret.data()!.code) {
-        await secretRef.update({ [`failures.${uid}`]: FieldValue.increment(1) });
-        throw new ApiError('Incorrect code. Please try again.', 403);
-    }
-
-    const sessionId = secret.data()!.sessionId;
-    const reg = await findRegistration(eventId, uid);
-    if (!reg) throw new ApiError('You are not registered for this event', 403);
-    // Duplicate check-in prevention: block only if already checked in for THIS session.
-    // A participant may check in again in a new session after a restart.
-    if (reg.data.attendanceSession?.[uid] === sessionId) {
-        throw new ApiError('You have already checked in for this session');
-    }
-
-    const attended = reg.data.status === 'attended' || !!reg.data.attendance?.[uid];
-    await reg.ref.update(reg.data.teamName
-        ? { [`attendance.${uid}`]: true, [`attendanceSession.${uid}`]: sessionId }
-        : { status: attended ? reg.data.status : 'attended', [`attendance.${uid}`]: true, [`attendanceSession.${uid}`]: sessionId });
-
-    // Persist a standalone attendance record for session-scoped exports and reset.
-    const profile = await getProfile(uid);
-    const recordRef = db().collection('attendance_records').doc();
-    await recordRef.set({
-        id: recordRef.id,
-        eventId,
-        userId: uid,
-        userName: profile.displayName || reg.data.userDetails.name || 'Unknown',
-        rollNo: profile.rollNo || reg.data.userDetails.rollNo || '',
-        sessionId,
-        code,
-        teamName: reg.data.teamName ?? null,
-        checkedInAt: Timestamp.now(),
+    const result = await db().runTransaction(async tx => {
+        const event = (await tx.get(db().collection('events').doc(eventId))).data();
+        const secret = (await tx.get(secretRef)).data();
+        if (!event || !isPublished(event) || event.attendanceStatus !== 'active' || !secret?.code ||
+            !secret.sessionId || secret.sessionId !== event.attendanceSessionId) throw new ApiError('Attendance is not active for this event.');
+        const sessionId = secret.sessionId;
+        if (manual && (sessionId !== body.sessionId || !['present','absent'].includes(String(body.decision)))) throw new ApiError('Invalid action or stale session.');
+        const snap = await tx.get(db().collection('registrations').where('eventId','==',eventId).where('participantIds','array-contains',uid).limit(1));
+        const reg = snap.docs[0];
+        const data = reg?.data();
+        if (!data || !['registered','attended'].includes(data.status) || data.approvalStatus === 'pending' ||
+            (event.requireApproval && data.approvalStatus !== 'approved')) throw new ApiError('An approved registration is required.',403);
+        if (!manual) {
+            if ((secret.failures?.[uid] || 0) >= MAX_CHECKIN_FAILURES) throw new ApiError('Too many incorrect attempts. Ask an organiser for help.',429);
+            if (text(body,'code') !== secret.code) {
+                tx.update(secretRef,{[`failures.${uid}`]:FieldValue.increment(1)});
+                return null; // Commit the failure counter before returning the error.
+            }
+        }
+        const records = db().collection('attendance_records');
+        const record = records.doc(`${sessionId}_${uid}`);
+        if (manual && body.decision === 'absent') {
+            const history = (await tx.get(records.where('userId','==',uid))).docs.filter(d => d.data().eventId === eventId);
+            const current = history.filter(d => d.data().sessionId === sessionId);
+            if (!current.length) throw new ApiError('No check-in for this session.');
+            const previous = history.filter(d => d.data().sessionId !== sessionId).sort((a,b) => b.data().checkedInAt.seconds - a.data().checkedInAt.seconds)[0];
+            current.forEach(d => tx.delete(d.ref));
+            tx.update(reg.ref,{[`attendance.${uid}`]:!!previous,[`attendanceSession.${uid}`]:previous?.data().sessionId ?? FieldValue.delete(),
+                ...(!data.teamName && !previous ? {status:'registered'} : {})});
+        } else {
+            if (data.attendanceSession?.[uid] === sessionId || (await tx.get(record)).exists) throw new ApiError('Already checked in for this session.',409);
+            const person = uid === data.userId ? data.userDetails : data.teamMembers?.find((m:DocumentData) => m.userId === uid);
+            tx.update(reg.ref,{[`attendance.${uid}`]:true,[`attendanceSession.${uid}`]:sessionId,...(!data.teamName ? {status:'attended'} : {})});
+            tx.create(record,{id:record.id,eventId,userId:uid,userName:person?.name || 'Student',rollNo:person?.rollNo || '',
+                sessionId,manual,teamName:data.teamName ?? null,checkedInAt:Timestamp.now()});
+        }
+        return {ok:true,sessionId};
     });
+    if (!result) throw new ApiError('Incorrect code. Please try again.',403);
+    return result;
 }
 
 async function feedback(uid: string, body: Body) {
@@ -545,6 +366,9 @@ async function feedback(uid: string, body: Body) {
             throw new ApiError('You have already submitted feedback.');
         }
         const current = (await tx.get(eventRef)).data() || {};
+        if (!isPublished(current) || !(current.isFeedbackOpen || current.feedbackStatus === 'active') ||
+            !(regData.userId === uid || regData.participantIds?.includes(uid)) ||
+            !(regData.attendance?.[uid] || (!regData.teamName && regData.status === 'attended'))) throw new ApiError('Feedback no longer available.',403);
         const count = current.feedbackCount || 0;
 
         tx.set(feedbackRef, {
@@ -577,16 +401,24 @@ export async function POST(request: Request) {
 
     try {
         const body = await request.json().catch(() => null);
+        if (!/^[a-zA-Z0-9_-]{1,128}$/.test(auth.uid)) throw new ApiError('Unsupported account identifier.',403);
         const actionName = body && typeof body.action === 'string' ? body.action : '';
 
         // Admin-only action: verified here (server-side) rather than sitting in
         // the student action table. Any signed-in student could previously call
         // it with another student's uid and delete their registration.
-        if (actionName === 'removeRegistration') {
+        if (actionName === 'removeRegistration' || actionName === 'reviewRegistration' || actionName === 'markAttendance') {
             const ctx = await getAdminContext(request);
             if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-            if (!hasPermission(ctx, 'events.manage')) {
+            const scoped = actionName === 'reviewRegistration' ? 'events.approve' : actionName === 'markAttendance' ? 'events.attendance' : null;
+            if (!hasPermission(ctx, 'events.manage') && !(scoped && hasPermission(ctx,scoped))) {
                 return NextResponse.json({ error: 'Forbidden: requires the "events.manage" permission' }, { status: 403 });
+            }
+            if (actionName !== 'removeRegistration') {
+                const result = actionName === 'reviewRegistration' ? await review(body) : await markAttendance(text(body,'targetUserId'),body,true);
+                await logServerActivity(ctx.uid,ctx.name,`event.${actionName}`,{eventId:body.eventId,registrationId:body.registrationId ?? null,
+                    targetUserId:body.targetUserId ?? null, decision:body.decision ?? null, sessionId:body.sessionId ?? null});
+                return NextResponse.json(result);
             }
             const removed = await removeRegistration(body as Body);
             await logServerActivity(ctx.uid, ctx.name, 'registration.admin_remove', {

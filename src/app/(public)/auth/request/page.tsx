@@ -55,7 +55,7 @@ export default function AdminSignupPage() {
 
                 // 4. Show Success Message
                 toast.success("Request Submitted! You will be notified via email once the CTO approves your access.");
-                router.push("/admin/login");
+                router.push("/auth/login");
             }
         } catch (err: any) {
             console.error(err);
@@ -70,7 +70,7 @@ export default function AdminSignupPage() {
     };
 
     return (
-        <div className="min-h-screen flex items-center justify-center bg-black">
+        <div className="min-h-screen flex items-center justify-center bg-black px-4 pt-20">
             <div className="bg-white/5 border border-white/10 p-8 rounded-xl w-full max-w-md backdrop-blur-sm">
                 <h1 className="text-3xl font-bold text-center text-white mb-2">Request Access</h1>
                 <p className="text-gray-400 text-center mb-8 text-sm">Create an account to join the ReLU Admin Team.</p>
@@ -126,7 +126,7 @@ export default function AdminSignupPage() {
                     </button>
 
                     <div className="text-center text-sm text-gray-400">
-                        Already have an account? <Link href="/admin/login" className="text-blue-400 hover:underline">Log In</Link>
+                        Already have an account? <Link href="/auth/login" className="text-blue-400 hover:underline">Log In</Link>
                     </div>
                 </form>
             </div>

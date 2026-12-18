@@ -15,7 +15,7 @@ export async function POST(request: NextRequest) {
     try {
         const ctx = await getAdminContext(request);
         if (!ctx) return unauthorized();
-        if (!hasPermission(ctx, "events.manage")) return forbidden("events.manage");
+        if (!hasPermission(ctx, "events.manage") && !hasPermission(ctx, "forms.manage") && !hasPermission(ctx, "forms.delete")) return forbidden("forms.manage");
 
         const body = await request.json().catch(() => null);
         const id = body && typeof body.id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(body.id) ? body.id : null;
@@ -28,12 +28,13 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: "This form no longer exists." }, { status: 404 });
         }
 
-        // Delete the form plus all its submissions in batches.
+        // Freeze admission before draining responses; failed cleanup can be retried.
+        await docRef.update({ status: "closed", deleting: true });
         let deletedSubmissions = 0;
-        let cursor: string | null = null;
+
         for (;;) {
-            let q = db.collection("form_submissions").where("formId", "==", id).limit(400) as unknown as Query<Record<string, unknown>>;
-            if (cursor) q = q.startAfter(cursor) as unknown as Query<Record<string, unknown>>;
+            const q = db.collection("form_submissions").where("formId", "==", id).limit(400) as unknown as Query<Record<string, unknown>>;
+
             const snap = await q.get();
             if (snap.empty) break;
             const batch = db.batch();
@@ -44,9 +45,10 @@ export async function POST(request: NextRequest) {
             });
             await batch.commit();
             deletedSubmissions += ids.length;
-            cursor = ids[ids.length - 1];
+
         }
 
+        await docRef.collection("private").doc("access").delete();
         await docRef.delete();
         await logServerActivity(ctx.uid, ctx.name, "form.delete", {
             formId: id,

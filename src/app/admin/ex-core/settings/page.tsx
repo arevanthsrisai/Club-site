@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/admin/Workspace";
 import { useAuth } from "@/lib/auth";
 import { subscribeToRoles } from "@/lib/api";
 import { getAuthHeaders } from "@/lib/authHeaders";
@@ -168,7 +168,7 @@ export default function ExCoreSettingsPage() {
 
             <div className="flex flex-wrap items-center gap-3 mb-6">
                 <Link
-                    href="/admin/profile"
+                    href="~/profile"
                     className="inline-flex items-center gap-2 text-sm px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-gray-300 hover:text-white hover:border-white/20 transition-colors"
                 >
                     <ArrowLeft size={14} /> My Profile
@@ -303,7 +303,7 @@ export default function ExCoreSettingsPage() {
                             {member ? "Save settings" : "Create my Ex-Core profile"}
                         </button>
                         <p className="text-[11px] text-gray-600">
-                            Photo and account details come from <Link href="/admin/profile" className="text-blue-400 hover:text-blue-300">My Profile</Link>.
+                            Photo and account details come from <Link href="~/profile" className="text-blue-400 hover:text-blue-300">My Profile</Link>.
                         </p>
                     </div>
 

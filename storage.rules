@@ -2,75 +2,66 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
+    // Two Firestore lookups at most. No implicit grants for legacy roles,
+    // stale claims, missing dates, non-active CTOs or Ex-Core hand-offs.
+    // A token refresh must not restart the eight-hour admin session.
+    function recentLogin() {
+      let age = request.time.toMillis() - request.auth.token.auth_time * 1000;
+      return age >= -30000 && age <= 8 * 60 * 60 * 1000;
+    }
 
-    // Same check as firestore.rules: any approved admin, never an Ex-Core
-    // hand-off account (fixed role or legacy exCoreAt marker). Reads
-    // admins/{uid} from Firestore (cross-service rules).
-    function isAdmin() {
+    function inTerm(a) {
+      let start = a.get('approvedAt', a.get('createdAt', null));
+      return start is timestamp && start <= request.time
+        && request.time < start + duration.value(730, 'd');
+    }
+
+    function roleGrants(role, permission) {
+      let grants = firestore.get(/databases/(default)/documents/club_roles/$(role)).data.permissions;
+      return grants is list && permission in grants;
+    }
+
+    function permitted(a, permission) {
+      return recentLogin() && a.status == 'active' && !('exCoreAt' in a)
+        && a.role is string && a.role.matches('[a-zA-Z0-9_-]{1,80}')
+        && !(a.role in ['pending', 'ExCoreMember'])
+        && (a.role == 'CTO' || (inTerm(a) && roleGrants(a.role, permission)));
+    }
+
+    function can(permission) {
       return request.auth != null
-        && firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.role != 'pending'
-        && firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.role != 'ExCoreMember'
-        && !('exCoreAt' in firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data);
+        && permitted(firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data, permission);
     }
 
-    function isImage() {
-      return request.resource.contentType.matches('image/.*');
+    function image() {
+      return request.resource.contentType in ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'];
     }
 
-    function under(mb) {
-      return request.resource.size < mb * 1024 * 1024;
+    function bounded(mb) {
+      return request.resource.size > 0 && request.resource.size < mb * 1024 * 1024;
     }
 
-    // --- Admin-managed content ---
-
-    match /events/{allPaths=**} {
-      allow read: if true;
-      allow write: if isAdmin() && (request.resource == null || (under(50) && isImage()));
+    // Allow retrieval by known path only; never expose a bucket listing.
+    match /{folder}/{path=**} {
+      allow get: if folder in ['events', 'event-images', 'gallery', 'resources',
+                              'resource-thumbnails', 'profiles', 'team_profiles'];
+      allow write: if folder in ['events', 'event-images'] && can('events.manage')
+        && (request.resource == null || (bounded(50) && image()));
+      allow write: if folder == 'gallery' && can('gallery.manage')
+        && (request.resource == null || (bounded(50) && (image()
+            || request.resource.contentType in ['video/mp4', 'video/webm', 'video/quicktime'])));
+      allow write: if folder in ['resources', 'resource-thumbnails'] && can('resources.manage')
+        && (request.resource == null || (bounded(50) && (image()
+            || (folder == 'resources' && request.resource.contentType == 'application/pdf'))));
+      allow write: if folder in ['profiles', 'team_profiles'] && can('team.manage')
+        && (request.resource == null || (bounded(5) && image()));
     }
 
-    match /event-images/{allPaths=**} {
-      allow read: if true;
-      allow write: if isAdmin() && (request.resource == null || (under(50) && isImage()));
-    }
-
-    match /gallery/{allPaths=**} {
-      allow read: if true;
-      allow write: if isAdmin() && (request.resource == null
-        || (under(50) && (isImage() || request.resource.contentType.matches('video/.*'))));
-    }
-
-    match /resources/{allPaths=**} {
-      allow read: if true;
-      allow write: if isAdmin() && (request.resource == null
-        || (under(50) && (isImage() || request.resource.contentType == 'application/pdf')));
-    }
-
-    match /resource-thumbnails/{allPaths=**} {
-      allow read: if true;
-      allow write: if isAdmin() && (request.resource == null || (under(50) && isImage()));
-    }
-
-    match /profiles/{allPaths=**} {
-      allow read: if true;
-      allow write: if isAdmin() && (request.resource == null || (under(5) && isImage()));
-    }
-
-    match /team_profiles/{allPaths=**} {
-      allow read: if true;
-      allow write: if isAdmin() && (request.resource == null || (under(5) && isImage()));
-    }
-
-    // --- Per-user avatars ---
     match /avatars/{userId}/{fileName} {
-      allow read: if true;
+      allow get: if request.auth != null && request.auth.uid == userId;
       allow write: if request.auth != null && request.auth.uid == userId
-        && (request.resource == null || (under(5) && isImage()));
+        && (request.resource == null || (bounded(5) && image()));
     }
-
-    // Everything else: readable for existing URLs, never writable.
-    match /{allPaths=**} {
-      allow read: if true;
-      allow write: if false;
-    }
+    // Unrecognized objects are neither readable nor writable.
   }
 }

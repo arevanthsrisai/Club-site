@@ -12,16 +12,16 @@ export default function Footer() {
     if (isHidden) return null;
 
     return (
-        <footer className="relative z-10 bg-black/80 backdrop-blur-md border-t border-white/10 pt-16 pb-8 mt-auto">
-            <div className="max-w-7xl mx-auto px-6 grid grid-cols-1 md:grid-cols-4 gap-12 mb-12">
+        <footer className="relative z-10 bg-[#090b12] border-t border-white/10 pt-16 pb-8 mt-auto">
+            <div className="max-w-7xl mx-auto px-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 mb-12">
                 {/* Brand Column */}
-                <div className="col-span-1 md:col-span-2">
+                <div className="col-span-1 sm:col-span-2">
                     <Link href="/" className="inline-block mb-6">
-                        <h2 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-purple-600">
+                        <h2 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-purple-400">
                             ReLU Club
                         </h2>
                     </Link>
-                    <p className="text-gray-400 text-lg leading-relaxed max-w-md mb-6">
+                    <p className="text-gray-400 text-base leading-relaxed max-w-md mb-6">
                         Refining Logic and Unleashing AI. The AI/ML and DSA student club at Amrita Vishwa Vidyapeetham, Amaravathi. We run workshops, talks and coding events for students.
                     </p>
                     <div className="flex gap-4">
@@ -74,12 +74,9 @@ export default function Footer() {
             </div>
 
             {/* Bottom Bar */}
-            <div className="max-w-7xl mx-auto px-6 pt-8 border-t border-white/10 flex flex-col md:flex-row justify-between items-center gap-4 text-gray-500 text-sm">
+            <div className="max-w-7xl mx-auto px-6 pt-8 border-t border-white/10 flex flex-col md:flex-row justify-between items-center gap-4 text-gray-400 text-sm">
                 <p>&copy; {new Date().getFullYear()} ReLU Club. All rights reserved.</p>
-                <div className="flex items-center gap-6">
-                    <a href="https://www.linkedin.com/company/reluavv/" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">LinkedIn</a>
-                    <a href="https://www.instagram.com/relu_avv/" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">Instagram</a>
-                </div>
+                <a href="#main-content" className="inline-flex min-h-11 items-center text-blue-300 hover:text-white">Back to top ↑</a>
             </div>
         </footer>
     );
@@ -92,7 +89,7 @@ function SocialLink({ href, icon, label }: { href: string; icon: React.ReactNode
             target="_blank"
             rel="noopener noreferrer"
             aria-label={label}
-            className="w-10 h-10 flex items-center justify-center rounded-full bg-white/5 border border-white/10 text-gray-400 hover:text-white hover:bg-blue-600 hover:border-blue-500 transition-all duration-300 transform hover:-translate-y-1"
+            className="w-11 h-11 flex items-center justify-center rounded-full bg-white/5 border border-white/10 text-gray-400 hover:text-white hover:bg-blue-600 hover:border-blue-500 transition-all duration-300 transform hover:-translate-y-1"
         >
             {icon}
         </a>
@@ -102,7 +99,7 @@ function SocialLink({ href, icon, label }: { href: string; icon: React.ReactNode
 function FooterLink({ href, label }: { href: string; label: string }) {
     return (
         <li>
-            <Link href={href} className="text-gray-400 hover:text-blue-400 hover:translate-x-1 transition-all inline-block">
+            <Link href={href} className="text-gray-400 hover:text-blue-400 transition-colors inline-block min-h-6">
                 {label}
             </Link>
         </li>

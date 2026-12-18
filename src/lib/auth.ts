@@ -11,7 +11,7 @@ import {
 } from "firebase/auth";
 import { useEffect, useState } from "react";
 import { normalizeEmail } from "./normalizeEmail";
-import { assertEmailNotInUse } from "@/services/emails";
+
 import { createAdminProfile, getAdminProfile, AdminProfile, checkTenure } from "./api";
 
 /**
@@ -39,20 +39,6 @@ export async function signIn(email: string, pass: string) {
 
 export async function signUp(email: string, pass: string) {
     const normalized = normalizeIncomingEmail(email);
-    // Race-safe duplicate guard is best-effort here: an unauthenticated client
-    // cannot read the admins/users collections (Firestore rules deny it), so we
-    // rely on Firebase Auth's email-already-in-use as the authoritative check.
-    // We still attempt the guard but never let a permission error block signup.
-    try {
-        await assertEmailNotInUse(normalized);
-    } catch (e: any) {
-        const code = e?.code;
-        // Only rethrow genuine duplicate signals, not permission/network errors.
-        if (code === "email-already-in-use" || code === "permission-denied") {
-            // permission-denied means we couldn't verify; let Auth decide.
-            if (code === "email-already-in-use") throw e;
-        }
-    }
     try {
         const userCredential = await createUserWithEmailAndPassword(auth, normalized, pass);
         // Create user profile in Firestore using the normalized address
@@ -66,9 +52,13 @@ export async function signUp(email: string, pass: string) {
 
 export async function signOut() {
     try {
-        await firebaseSignOut(auth);
+        const response = await fetch('/api/session', { method: 'DELETE', headers: { 'X-ReLU-Session': '1' } });
+        if (!response.ok) throw new Error('Session revocation failed');
     } catch (error) {
-        console.error("Logout failed:", error);
+        window.alert('Server logout could not be confirmed. Reconnect and sign out again.');
+        throw error;
+    } finally {
+        await firebaseSignOut(auth);
     }
 }
 
@@ -110,7 +100,7 @@ export function useAuth() {
                             await signOut();
                             setProfile(null);
                             setUser(null);
-                            alert("Your account membership period (3 Years) has ended. Your data has been removed.");
+                            alert("Your account membership period (3 Years) has ended.");
                         } else {
                             // `profile` only holds admin profiles; students keep it null.
                             setProfile(null);

@@ -1,24 +1,21 @@
+import { extractMediaKey } from "@/lib/storageValidation";
+import { externalImageUrl } from "@/lib/mediaDelivery";
 import { NextResponse } from "next/server";
 import {
     getAdminContext,
+    hasPermission,
     forbidden,
     logServerActivity,
     unauthorized,
 } from "@/lib/serverAuthz";
 import { getAdminFirestore } from "@/lib/firebaseAdmin";
 import {
-    extractStorageKey,
     filenameFromUrl,
     friendlyImageUrl,
 } from "@/lib/imageStash";
 import { validateKey } from "@/lib/objectStorage";
 
 export const dynamic = "force-dynamic";
-
-interface ImportedCandidate {
-    url: string;
-    label: string;
-}
 
 /**
  * POST /api/admin/images/import
@@ -40,13 +37,13 @@ export async function POST(request: Request) {
     try {
         const ctx = await getAdminContext(request);
         if (!ctx) return unauthorized();
-        if (!ctx.isCTO && !ctx.permissions.includes("gallery.manage")) {
+        if (!hasPermission(ctx, "gallery.manage")) {
             return forbidden("gallery.manage");
         }
 
         const db = getAdminFirestore();
         const [alumniSnap, existingSnap] = await Promise.all([
-            db.collection("alumni").select("name", "photoURL").limit(1000).get(),
+            db.collection("alumni").select("photoURL").limit(1000).get(),
             db.collection("image_assets").select("sourceUrl", "url").limit(2000).get(),
         ]);
 
@@ -57,38 +54,38 @@ export async function POST(request: Request) {
             if (typeof data.url === "string") alreadyIndexed.add(data.url);
         }
 
-        const candidates = new Map<string, ImportedCandidate>();
+        const candidates = new Set<string>();
         for (const doc of alumniSnap.docs) {
-            const data = doc.data() as { name?: unknown; photoURL?: unknown };
+            const data = doc.data() as { photoURL?: unknown };
             if (typeof data.photoURL !== "string") continue;
             const url = data.photoURL.trim();
             if (!url || url.startsWith("data:") || url.startsWith("blob:")) continue;
             if (alreadyIndexed.has(url)) continue;
-            if (candidates.has(url)) continue;
-            candidates.set(url, {
-                url,
-                label: typeof data.name === "string" ? data.name : `alumni/${doc.id}`,
-            });
+            candidates.add(url);
         }
 
         const { FieldValue } = await import("firebase-admin/firestore");
         let imported = 0;
         let skipped = 0;
 
-        for (const candidate of candidates.values()) {
-            const key = extractStorageKey(candidate.url);
+        for (const sourceUrl of candidates) {
+            const key = extractMediaKey(sourceUrl, request.url);
             const b2Key = key && validateKey(key) ? key : null;
+            if (!b2Key && !externalImageUrl(sourceUrl)) {
+                skipped += 1;
+                continue;
+            }
             const id = crypto.randomUUID();
             try {
                 await db.collection("image_assets").doc(id).set({
                     url: friendlyImageUrl(id),
                     key: b2Key,
-                    externalUrl: b2Key ? null : candidate.url,
+                    externalUrl: b2Key ? null : sourceUrl,
                     provider: b2Key ? "b2" : "external",
                     source: "imported",
-                    sourceUrl: candidate.url,
+                    sourceUrl,
                     sourceCollection: "alumni",
-                    filename: filenameFromUrl(candidate.url),
+                    filename: filenameFromUrl(sourceUrl),
                     contentType: "",
                     size: 0,
                     checksum: "",
@@ -99,9 +96,9 @@ export async function POST(request: Request) {
                     updatedAt: FieldValue.serverTimestamp(),
                 });
                 imported += 1;
-            } catch (err) {
+            } catch {
                 // A single bad record must not abort the whole index build.
-                console.error(`[image-stash] Could not index ${candidate.label}:`, err);
+                console.error("[image-stash] Could not index an imported image.");
                 skipped += 1;
             }
         }
@@ -116,11 +113,10 @@ export async function POST(request: Request) {
             scanned: alumniSnap.size,
             imported,
             skipped,
-            alreadyIndexed: alumniSnap.size - candidates.size - skipped,
+            alreadyIndexed: alumniSnap.size - candidates.size,
         });
-    } catch (err) {
-        console.error("[image-stash] Import failed:", err);
-        const message = err instanceof Error ? err.message : "Import failed";
-        return NextResponse.json({ error: message }, { status: 500 });
+    } catch {
+        console.error("[image-stash] Import failed.");
+        return NextResponse.json({ error: "Import failed. Please try again." }, { status: 500 });
     }
 }

@@ -1,3 +1,4 @@
+import { isRecent } from '@/lib/accessPolicy';
 import { NextResponse } from 'next/server';
 import { verifyAuthToken } from '@/lib/serverAuth';
 import { getAdminContext, forbidden, logServerActivity } from '@/lib/serverAuthz';
@@ -46,6 +47,8 @@ export async function DELETE(request: Request) {
             actorName = ctx.name;
         }
 
+        if (targetUid.includes('/') || !isRecent(authResult.authTime, 300)) return forbidden('recent login');
+        if ((await getAdminFirestore().collection('admins').doc(targetUid).get()).exists) return forbidden('use team access');
         // 3. Remove sign-in access first.
         try {
             await getAdminAuth().deleteUser(targetUid);
@@ -57,7 +60,7 @@ export async function DELETE(request: Request) {
         const adminDb = getAdminFirestore();
         const batch = adminDb.batch();
         batch.delete(adminDb.collection('users').doc(targetUid));
-        batch.delete(adminDb.collection('admins').doc(targetUid));
+
         batch.delete(adminDb.collection('pending_registrations').doc(targetUid));
         await batch.commit();
 

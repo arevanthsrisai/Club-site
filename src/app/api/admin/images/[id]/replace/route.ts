@@ -114,8 +114,7 @@ export async function POST(request: Request, context: RouteContext) {
         if (err instanceof ImageUploadError) {
             return NextResponse.json({ error: err.message }, { status: err.status });
         }
-        console.error("[image-stash] Replace failed:", err);
-        const message = err instanceof Error ? err.message : "Replace failed";
-        return NextResponse.json({ error: message }, { status: 500 });
+        console.error("[image-stash] Replace failed.");
+        return NextResponse.json({ error: "Replace failed. Please try again." }, { status: 500 });
     }
 }

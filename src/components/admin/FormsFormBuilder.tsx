@@ -1,5 +1,7 @@
 "use client";
 
+import { useWorkspace, useAccess } from "@/components/admin/Workspace";
+
 /**
  * Form builder shared by /admin/forms/new and /admin/forms/[id]/edit.
  *
@@ -9,7 +11,7 @@
  * - Unsaved-changes guard (browser-level + explicit "Leave?" dialog)
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import type {FormSettings} from "@/types/forms";
 import { useRouter } from "next/navigation";
 import FormRenderer, { type RendererValues } from "@/components/forms/FormRenderer";
 import { emptyField, normalizeFormPayload, validateSubmission, FORM_FIELD_META } from "@/lib/forms";
@@ -23,6 +25,7 @@ import {
     CircleDot, ListChecks, ChevronDown, SquareCheck, AlertTriangle,
 } from "lucide-react";
 
+const control="mt-1 block w-full rounded-xl bg-gray-900 border border-white/15 px-3 py-3 text-white";
 const TYPE_LIST: { type: FormFieldType; icon: typeof Type }[] = [
     { type: "shortText", icon: Type },
     { type: "longText", icon: AlignLeft },
@@ -30,6 +33,11 @@ const TYPE_LIST: { type: FormFieldType; icon: typeof Type }[] = [
     { type: "phone", icon: Phone },
     { type: "number", icon: Hash },
     { type: "date", icon: CalendarDays },
+    { type: "time", icon: CalendarDays },
+    { type: "terms", icon: SquareCheck },
+    { type: "student", icon: AtSign },
+    { type: "file", icon: Plus },
+    { type: "section", icon: AlignLeft },
     { type: "singleChoice", icon: CircleDot },
     { type: "multiChoice", icon: ListChecks },
     { type: "dropdown", icon: ChevronDown },
@@ -39,7 +47,8 @@ const TYPE_ICON: Record<FormFieldType, typeof Type> = Object.fromEntries(
     TYPE_LIST.map(t => [t.type, t.icon])
 ) as Record<FormFieldType, typeof Type>;
 
-interface BuilderDraft {
+interface BuilderDraft extends FormSettings {
+    version:number;
     eventId: string;
     title: string;
     description: string;
@@ -51,6 +60,10 @@ interface BuilderDraft {
 
 export function draftFromForm(form: Form | null): BuilderDraft {
     return {
+        version:form?.version ?? 1, kind:form?.kind ?? "standard", submissionLimit:form?.submissionLimit ?? null,
+        allowMultiple:form?.allowMultiple ?? false, allowEditing:form?.allowEditing ?? false,
+        allowedUsers:form?.allowedUsers ?? [], allowedRoles:form?.allowedRoles ?? [],
+        confirmationMessage:form?.confirmationMessage ?? "",
         eventId: form?.eventId ?? "",
         title: form?.title ?? "",
         description: form?.description ?? "",
@@ -77,6 +90,8 @@ function localInputToIso(v: string): string | null {
 
 export default function FormBuilder({ initial }: { initial: { id: string | null; draft: BuilderDraft } }) {
     const router = useRouter();
+    const base = useWorkspace();
+    const access = useAccess();
     const toast = useToast();
     const [id, setId] = useState<string | null>(initial.id);
     const [draft, setDraft] = useState<BuilderDraft>(initial.draft);
@@ -149,6 +164,7 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
 
     const addField = (type: FormFieldType) => {
         const field = emptyField(type);
+        if (type === "terms") field.required = true;
         update({ fields: [...draft.fields, field] });
         setExpandedFieldId(field.id);
     };
@@ -167,11 +183,11 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
         setClientError("");
         setSaving(true);
         try {
-            const saved = await saveForm(result.value, id); // { ok, id } — server stores the normalized payload
+            const saved = await saveForm({...result.value,version:draft.version}, id); // { ok, id } — server stores the normalized payload
             // The edit route re-hydrates from Firestore after router.replace, but keep
             // the dirty guard accurate in case navigation is brief.
             const clean: BuilderDraft = {
-                eventId: result.value.eventId,
+                ...result.value, version:saved.version, eventId: result.value.eventId ?? "",
                 title: result.value.title,
                 description: result.value.description,
                 status: result.value.status,
@@ -184,7 +200,7 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
             if (!id) {
                 setId(saved.id);
                 toast.success("Form created as a draft. Publish it when it is ready.");
-                router.replace(`/admin/forms/${saved.id}/edit`);
+                router.replace(access.isCTO || access.permissions.some(key=>['events.manage','forms.manage','forms.edit'].includes(key)) ? `${base}/forms/${saved.id}/edit` : `${base}/forms`);
             } else {
                 toast.success("Form saved.");
             }
@@ -197,7 +213,7 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
 
     return (
         <div className="space-y-6">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                     <button
                         type="button"
@@ -255,7 +271,7 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
                                     disabled={!eventsLoaded || events.length === 0}
                                     className={`w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3 text-sm text-white focus:outline-none focus:border-blue-500/60 ${!eventsLoaded || events.length === 0 ? "opacity-60 cursor-not-allowed" : ""}`}
                                 >
-                                    <option value="" className="bg-gray-900">Select an event</option>
+                                    <option value="" className="bg-gray-900">Standalone — no event</option>
                                     {events.map(e => (
                                         <option key={e.id} value={e.id} className="bg-gray-900">{e.title}</option>
                                     ))}
@@ -264,7 +280,7 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
                                     <p className="text-xs text-gray-500 mt-1">Loading events…</p>
                                 )}
                                 {eventsLoaded && events.length === 0 && (
-                                    <p className="text-xs text-red-400 mt-1">No events found. Create an event first at /admin/events.</p>
+                                    <p className="text-xs text-red-400 mt-1">No events available. You can still create a standalone form.</p>
                                 )}
                             </div>
                             <div>
@@ -338,7 +354,21 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
                         </div>
                     </section>
 
-                    {/* Fields */}
+                                            <section className="space-y-4 rounded-2xl border border-white/10 bg-black/30 p-5 text-sm text-gray-200">
+                            <h2 className="font-bold uppercase tracking-wide">Response settings</h2>
+                            <label className="block">Form purpose
+                                <select className={control} value={draft.kind} onChange={e=>update({kind:e.target.value as FormSettings["kind"],allowMultiple:false})}>
+                                    <option value="standard">General</option><option value="attendance">Attendance · one timestamped response per account</option>
+                                </select>
+                            </label>
+                            <label className="block">Submission limit (blank for unlimited)<input className={control} type="number" min={1} value={draft.submissionLimit ?? ""} onChange={e=>update({submissionLimit:e.target.value ? Number(e.target.value) : null})}/></label>
+                            <label className="block"><input type="checkbox" checked={draft.allowMultiple} disabled={draft.kind==="attendance"} onChange={e=>update({allowMultiple:e.target.checked})}/> Allow multiple submissions (also permits guests unless restricted)</label>
+                            <label className="block"><input type="checkbox" checked={draft.allowEditing} onChange={e=>update({allowEditing:e.target.checked})}/> Let signed-in respondents edit while open</label>
+                            <p className="text-gray-400">Restrict to matching accounts or active club roles. Separate IDs with commas. Leave both blank for unrestricted access.</p>
+                            {(["allowedUsers","allowedRoles"] as const).map(k=><label className="block" key={k}>{k==="allowedUsers"?"Account UIDs":"Role IDs"}<input className={control} value={draft[k].join(",")} onChange={e=>update({[k]:e.target.value?e.target.value.split(",").map(v=>v.trim()):[]})}/></label>)}
+                            <label className="block">Confirmation message<textarea className={control} maxLength={500} value={draft.confirmationMessage} onChange={e=>update({confirmationMessage:e.target.value})}/></label>
+                        </section>
+                        {/* Fields */}
                     <section className="rounded-2xl border border-white/10 bg-black/30 p-5">
                         <div className="flex items-center justify-between mb-4">
                             <h2 className="text-sm font-bold text-gray-300 uppercase tracking-wide">Fields ({draft.fields.length})</h2>
@@ -353,7 +383,7 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
                                         key={field.id}
                                         field={field}
                                         index={i}
-                                        count={draft.fields.length}
+                                        previous={draft.fields.slice(0,i)} count={draft.fields.length}
                                         expanded={expandedFieldId === field.id}
                                         onToggle={() => setExpandedFieldId(cur => (cur === field.id ? null : field.id))}
                                         onPatch={patch => patchField(field.id, patch)}
@@ -404,7 +434,7 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
                                 <p className="text-xs text-gray-500 italic">No fields to preview yet.</p>
                             ) : (
                                 <FormRenderer
-                                    form={{ fields: draft.fields } as never}
+                                    form={{ fields: draft.fields }}
                                     values={previewValues}
                                     errors={previewTouched}
                                     onValueChange={(fid, v) => setPreviewValues(p => ({ ...p, [fid]: v }))}
@@ -436,7 +466,7 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
                             <button
                                 type="button"
                                 className="rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500 transition-colors"
-                                onClick={() => { if (id) router.push(`/admin/forms/${id}/edit`); router.push("/admin/forms"); }}
+                                onClick={() => { router.push(`${base}/forms`); }}
                             >
                                 Leave without saving
                             </button>
@@ -451,8 +481,9 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
 // ── Field card ──────────────────────────────────────────────────────────────
 
 function FieldCard({
-    field, index, count, expanded, onToggle, onPatch, onMove, onRemove, onDuplicate, onDragStart, onDrop,
+    previous, field, index, count, expanded, onToggle, onPatch, onMove, onRemove, onDuplicate, onDragStart, onDrop,
 }: {
+    previous: FormFormField[];
     field: FormFormField;
     index: number;
     count: number;
@@ -477,7 +508,7 @@ function FieldCard({
             onDrop={e => { e.preventDefault(); onDrop(index); }}
             className={`rounded-xl border transition-colors ${expanded ? "border-blue-500/40 bg-blue-500/5" : "border-white/10 bg-white/5"}`}
         >
-            <div className="flex items-center gap-2 px-3 py-2.5">
+            <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
                 <GripVertical size={16} className="text-gray-500 cursor-grab shrink-0" aria-hidden="true" />
                 <span className="text-gray-400" aria-hidden="true"><Icon size={15} /></span>
                 <button
@@ -495,7 +526,7 @@ function FieldCard({
                         {meta.needsOptions ? ` • ${field.options?.filter(Boolean).length ?? 0} options` : ""}
                     </span>
                 </button>
-                <div className="flex items-center gap-0.5 shrink-0 text-gray-500">
+                <div className="flex w-full sm:w-auto items-center gap-0.5 shrink-0 text-gray-400">
                     <button type="button" onClick={onToggle} aria-label={`Edit field ${field.label || index + 1}`} className="rounded-lg p-2 hover:bg-white/10 hover:text-white transition-colors">
                         <Pencil size={14} aria-hidden="true" />
                     </button>
@@ -582,11 +613,20 @@ function FieldCard({
                         </div>
                     )}
 
+                    <label className="block text-sm text-gray-300">Show only when
+                        <select className={`${shell} bg-gray-900`} value={field.condition?.fieldId ?? ""} onChange={e=>onPatch({condition:e.target.value ? {fieldId:e.target.value,equals:""} : undefined})}>
+                            <option value="">Always visible</option>
+                            {previous.filter(f=>!["section","file"].includes(f.type)).map(f=><option className="bg-gray-900" key={f.id} value={f.id}>{f.label}</option>)}
+                        </select>
+                    </label>
+                    {field.condition && <label className="block text-sm text-gray-300">Answer equals (or contains option; use true/false for checkboxes)
+                        <input className={shell} value={field.condition.equals} onChange={e=>onPatch({condition:{fieldId:field.condition!.fieldId,equals:e.target.value}})}/>
+                    </label>}
                     {meta.hasDefault && (
                         <DefaultValueEditor field={field} onPatch={onPatch} />
                     )}
 
-                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-gray-300 cursor-pointer">
+                    {field.type!=="section" && <label className="inline-flex items-center gap-2 text-xs font-semibold text-gray-300 cursor-pointer">
                         <input
                             type="checkbox"
                             className="h-4 w-4 accent-blue-500"
@@ -594,7 +634,7 @@ function FieldCard({
                             onChange={e => onPatch({ required: e.target.checked })}
                         />
                         Required field
-                    </label>
+                    </label>}
                 </div>
             )}
         </li>

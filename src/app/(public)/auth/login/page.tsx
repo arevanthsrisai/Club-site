@@ -2,15 +2,17 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { signInWithEmailAndPassword, sendPasswordResetEmail } from "firebase/auth";
+import { signInWithEmailAndPassword, sendPasswordResetEmail, getMultiFactorResolver, TotpMultiFactorGenerator, type MultiFactorResolver } from "firebase/auth";
 import { auth } from "@/lib/firebase";
-import { getUserProfile } from "@/lib/api";
+
 import Link from "next/link";
 import { Mail, Lock, ArrowRight, AlertTriangle, KeyRound, CheckCircle, ShieldAlert, Timer, X } from "lucide-react";
 import { useLoginRateLimit } from "@/hooks/useLoginRateLimit";
 
 export default function LoginPage() {
     const router = useRouter();
+    const [factor, setFactor] = useState<MultiFactorResolver | null>(null);
+    const [otp, setOtp] = useState("");
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [error, setError] = useState("");
@@ -33,33 +35,39 @@ export default function LoginPage() {
         }
 
         try {
-            const userCredential = await signInWithEmailAndPassword(auth, email, password);
-            const user = userCredential.user;
-
-            // 1. Check if user is an ADMIN
-            // We need to dynamically import getAdminProfile to avoid circular deps if any, or just use the one from api
-            const { getAdminProfile } = await import("@/lib/api");
-            const adminProfile = await getAdminProfile(user.uid);
-
-            if (adminProfile) {
-                // Admin found - Redirect to Admin Dashboard immediately (bypass email verification)
-                router.push("/admin");
+            const hint = factor?.hints.find(item => item.factorId === TotpMultiFactorGenerator.FACTOR_ID);
+            const { user } = factor && hint
+                ? await factor.resolveSignIn(TotpMultiFactorGenerator.assertionForSignIn(hint.uid, otp))
+                : await signInWithEmailAndPassword(auth, email.trim(), password);
+            setFactor(null);
+            setOtp("");
+            setPassword("");
+            const { getAdminProfile } = await import("@/services/admin");
+            if (await getAdminProfile(user.uid)) {
+                const response = await fetch('/api/session', {
+                    method: 'POST', headers: { 'X-ReLU-Session': '1', Authorization: `Bearer ${await user.getIdToken()}` },
+                });
+                if (!response.ok) {
+                    await auth.signOut();
+                    setError("Workspace access is unavailable. Check your sign-in method or contact the club.");
+                    return;
+                }
+                const { destination } = await response.json();
+                rateLimit.resetAttempts();
+                window.location.replace(destination);
                 return;
             }
-
-            // 2. Not an Admin - Public User Flow
-            if (!user.emailVerified) {
-                router.push("/auth/verify-email");
-                return;
-            }
-
-            // Check if profile exists and is complete
-            router.push("/profile");
             rateLimit.resetAttempts();
-
+            router.push(user.emailVerified ? '/profile' : '/auth/verify-email');
         } catch (err: any) {
-            console.error(err);
-            if (err.code === "auth/invalid-credential" || err.code === "auth/user-not-found" || err.code === "auth/wrong-password") {
+            if (err.code === 'auth/multi-factor-auth-required') {
+                const resolver = getMultiFactorResolver(auth, err);
+                if (resolver.hints.some(h => h.factorId === TotpMultiFactorGenerator.FACTOR_ID)) setFactor(resolver);
+                else setError('This sign-in requires an authenticator app. Contact the club for help.');
+            } else if (factor) {
+                rateLimit.recordFailedAttempt();
+                setError('Verification failed. Check the code or restart sign-in.');
+            } else if (err.code === "auth/invalid-credential" || err.code === "auth/user-not-found" || err.code === "auth/wrong-password") {
                 rateLimit.recordFailedAttempt();
                 setError("Invalid email or password.");
             } else if (err.code === "auth/too-many-requests") {
@@ -81,9 +89,10 @@ export default function LoginPage() {
             await sendPasswordResetEmail(auth, resetEmail);
             setResetStatus("sent");
         } catch (err: any) {
-            console.error("Password reset error:", err);
+
             if (err.code === "auth/user-not-found") {
-                setResetError("No account found with this email.");
+                setResetStatus("sent");
+                return;
             } else if (err.code === "auth/invalid-email") {
                 setResetError("Please enter a valid email address.");
             } else {
@@ -177,6 +186,12 @@ export default function LoginPage() {
                         </div>
                     )}
 
+                    {factor && <div className="space-y-2">
+                        <label htmlFor="totp">Authenticator code</label>
+                        <input id="totp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required
+                            className="w-full rounded-xl border border-white/30 bg-black px-3 py-3" value={otp} onChange={e => setOtp(e.target.value)} />
+                        <button type="button" onClick={() => { setFactor(null); setOtp(''); }}>Restart sign-in</button>
+                    </div>}
                     <button
                         type="submit"
                         disabled={loading || rateLimit.isLockedOut}
@@ -193,6 +208,7 @@ export default function LoginPage() {
                             Sign up here
                         </Link>
                     </p>
+                    <Link href="/auth/request" className="mt-3 inline-block text-sm text-blue-300 hover:underline">Request club team access</Link>
                 </div>
             </div>
 
@@ -225,9 +241,9 @@ export default function LoginPage() {
                         {resetStatus === "sent" ? (
                             <div className="text-center py-4">
                                 <CheckCircle className="text-green-400 mx-auto mb-3" size={40} />
-                                <p className="text-green-400 font-bold mb-2">Email Sent!</p>
+                                <p className="text-green-400 font-bold mb-2">Check your inbox</p>
                                 <p className="text-gray-400 text-sm">
-                                    Check your inbox at <span className="text-white font-mono text-xs">{resetEmail}</span> for a password reset link.
+                                    If this address is registered, a password reset link will arrive shortly.
                                 </p>
                                 <button
                                     onClick={() => setShowResetModal(false)}
@@ -245,7 +261,7 @@ export default function LoginPage() {
                                     <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 group-focus-within:text-blue-500 transition-colors" size={18} />
                                     <input
                                         type="email"
-                                        value={resetEmail}
+                                        aria-label="Recovery email" autoComplete="email" value={resetEmail}
                                         onChange={(e) => setResetEmail(e.target.value)}
                                         className="w-full bg-white/5 border border-white/10 rounded-xl py-3 pl-10 pr-4 text-white placeholder-gray-600 focus:outline-none focus:border-blue-500/50 focus:bg-white/10 transition-all font-mono text-sm"
                                         placeholder="your@email.com"

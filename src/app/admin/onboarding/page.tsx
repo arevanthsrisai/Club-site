@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useWorkspace } from "@/components/admin/Workspace";
 import { useAuth } from "@/lib/auth";
 import { updateAdminProfileData } from "@/lib/api";
 import { getAuthHeaders } from "@/lib/authHeaders";
@@ -36,7 +36,7 @@ function formatDob(date: string | null): string {
 
 export default function OnboardingPage() {
     const { user, profile } = useAuth();
-    const router = useRouter();
+    const base = useWorkspace();
     const [loading, setLoading] = useState(false);
     const toast = useToast();
     const [progress, setProgress] = useState(0);
@@ -62,7 +62,7 @@ export default function OnboardingPage() {
     const canChooseRole = isPending
         || profile?.role === DEFAULT_ROLE_ID
         || profile?.role === EX_CORE_ROLE.id;
-    const DEFAULT_SELF_ROLE = isPending ? EX_CORE_ROLE.id : DEFAULT_ROLE_ID;
+    const DEFAULT_SELF_ROLE = isPending || profile?.role === EX_CORE_ROLE.id ? EX_CORE_ROLE.id : DEFAULT_ROLE_ID;
 
     // Seed the selector to the user's current role once the profile loads,
     // without clobbering a choice they already made.
@@ -146,7 +146,7 @@ export default function OnboardingPage() {
             // directly on their own Ex-Core settings — they hold zero admin
             // authority, so the dashboard is not their home.
             const finalRole = canChooseRole && formData.clubRole ? formData.clubRole : profile?.role;
-            window.location.href = finalRole === EX_CORE_ROLE.id ? "/admin/ex-core/settings" : "/admin";
+            window.location.href = finalRole === EX_CORE_ROLE.id ? `${base}/ex-core/settings` : base;
         } catch (error) {
             console.error("Onboarding failed:", error);
             toast.error(error instanceof Error ? error.message : "Failed to save profile. Please try again.");
@@ -224,7 +224,7 @@ export default function OnboardingPage() {
                                         value={formData.clubRole}
                                         onChange={e => setFormData({ ...formData, clubRole: e.target.value })}
                                     >
-                                        <option value={DEFAULT_ROLE_ID} disabled={isPending}>
+                                        <option value={DEFAULT_ROLE_ID} disabled={profile?.role !== DEFAULT_ROLE_ID}>
                                             Activator{isPending ? " (needs admin approval)" : ""}
                                         </option>
                                         <option value={EX_CORE_ROLE.id}>Ex-Core</option>

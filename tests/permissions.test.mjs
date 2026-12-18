@@ -63,9 +63,9 @@ test('Ex-Core Member always resolves to no permissions (protected invariant)', (
     assert.deepStrictEqual(perms, []);
 });
 
-test('legacy role without a permissions array keeps the pre-catalog authority', () => {
+test('legacy role without a permissions array requires explicit grants', () => {
     const perms = resolveRolePermissions({ id: 'Activator' });
-    assert.deepStrictEqual(perms, LEGACY_ADMIN_PERMISSION_IDS);
+    assert.deepStrictEqual(perms, []);
 });
 
 test('stored permissions are filtered to known catalog ids', () => {

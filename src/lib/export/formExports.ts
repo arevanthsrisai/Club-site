@@ -8,7 +8,7 @@
  * Shared row/column building comes from src/lib/forms.ts so formats stay in
  * agreement about labels, removed fields and answer formatting.
  */
-import ExcelJS from "exceljs";
+import writeExcelFile from "write-excel-file/node";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import {
@@ -33,17 +33,8 @@ import {
     type ExportSubmission,
 } from "../forms.ts";
 
-export type ExportFormatId = "csv" | "xlsx" | "pdf" | "docx" | "json" | "txt" | "html";
-
-export const EXPORT_FORMATS: { id: ExportFormatId; label: string; contentType: string }[] = [
-    { id: "csv", label: "CSV — spreadsheets (Excel, Google Sheets)", contentType: "text/csv;charset=utf-8" },
-    { id: "xlsx", label: "Excel workbook (.xlsx)", contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
-    { id: "pdf", label: "PDF report (.pdf)", contentType: "application/pdf" },
-    { id: "docx", label: "Word document (.docx)", contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
-    { id: "json", label: "JSON data (.json)", contentType: "application/json;charset=utf-8" },
-    { id: "txt", label: "Plain text (.txt)", contentType: "text/plain;charset=utf-8" },
-    { id: "html", label: "HTML report (.html)", contentType: "text/html;charset=utf-8" },
-];
+import {EXPORT_FORMATS,type ExportFormatId} from "../formFormats.ts";
+export {EXPORT_FORMATS,type ExportFormatId};
 
 export interface ExportPayload {
     form: {
@@ -96,11 +87,6 @@ function tableModel(payload: ExportPayload): { columns: ExportColumn[]; rows: st
         if (c.key === "__submittedAt") return r.submittedAt ?? "";
         if (c.key === "__name") return r.userName;
         if (c.key === "__email") return r.userEmail;
-        if (c.key.startsWith("removed_")) {
-            const fieldId = c.key.slice("removed_".length);
-            const raw = payload.submissions.find(s => s.removedFieldIds?.includes(fieldId))?.answers[fieldId];
-            return Array.isArray(raw) ? raw.join(", ") : typeof raw === "boolean" ? (raw ? "Yes" : "No") : String(raw ?? "");
-        }
         return r.cells[c.key] ?? "";
     }));
 
@@ -126,36 +112,20 @@ export function toCsv(payload: ExportPayload): string {
     const cell = (v: string) => {
         // CSV injection guard (same convention as lib/csvUtils.ts).
         let out = v ?? "";
-        if (/^[=+\-@\t\r]/.test(out)) out = `'${out}`;
+        if (/^[=+\-@\t\x0d]/.test(out)) out = `'${out}`;
         return `"${out.replace(/"/g, '""')}"`;
     };
     const lines = [columns.map(c => cell(c.header)).join(",")];
     for (const r of rows) lines.push(r.map(cell).join(","));
     // BOM keeps Excel/Sheets decoding UTF-8 for Unicode names and multiline answers.
-    return "\uFEFF" + lines.join("\r\n") + "\r\n";
+    return "\uFEFF" + lines.join("\x0d\n") + "\x0d\n";
 }
 
 // ── XLSX ────────────────────────────────────────────────────────────────────
 
 export async function toXlsx(payload: ExportPayload): Promise<Buffer> {
     const { columns, rows, columnWidths } = tableModel(payload);
-    const wb = new ExcelJS.Workbook();
-    wb.creator = "ReLU Club admin";
-    wb.created = new Date();
-
-    const ws = wb.addWorksheet("Submissions");
-    ws.addRow(columns.map(c => c.header)).font = { bold: true };
-    ws.views = [{ state: "frozen", ySplit: 1 }];
-    for (const r of rows) ws.addRow(r);
-    // Cells are written as strings on purpose: phone numbers, roll numbers and
-    // leading-zero IDs must not be reinterpreted by Excel. Column widths sized
-    // from content so long answers stay visible.
-    for (let i = 0; i < columns.length; i++) {
-        ws.getColumn(i + 1).width = columnWidths[i] ?? 12;
-    }
-
-    const meta = wb.addWorksheet("Form details");
-    meta.addRow(["Field", "Value"]).font = { bold: true };
+    const header = (labels: string[]) => labels.map(value => ({ value, fontWeight: 'bold' as const }));
     const details: [string, string][] = [
         ["Form title", payload.form.title],
         ["Description", payload.form.description],
@@ -167,12 +137,12 @@ export async function toXlsx(payload: ExportPayload): Promise<Buffer> {
         ["Submissions exported", String(payload.submissions.length)],
         ["Exported at", formatStamp(new Date().toISOString())],
     ];
-    for (const [k, v] of details) meta.addRow([k, v]);
-    meta.getColumn(1).width = 22;
-    meta.getColumn(2).width = 60;
-
-    const buf = await wb.xlsx.writeBuffer();
-    return Buffer.from(buf);
+    // Only string cells, including formula-like text and numbers with leading zeroes.
+    return writeExcelFile([
+        { sheet: 'Submissions', columns: columnWidths.map(width => ({ width })), stickyRowsCount: 1,
+          data: [header(columns.map(c => c.header)), ...rows] },
+        { sheet: 'Form details', columns: [{ width: 22 }, { width: 60 }], data: [header(['Field', 'Value']), ...details] },
+    ]).toBuffer();
 }
 
 // ── PDF ─────────────────────────────────────────────────────────────────────
@@ -297,7 +267,7 @@ export async function toDocx(payload: ExportPayload): Promise<Buffer> {
 }
 
 function splitLines(s: string): string[] {
-    return s.length === 0 ? [""] : s.split(/\r\n|\r|\n/);
+    return s.length === 0 ? [""] : s.split(/\x0d\n|\x0d|\n/);
 }
 
 // ── JSON ────────────────────────────────────────────────────────────────────
@@ -338,7 +308,7 @@ export function toTxt(payload: ExportPayload): string {
         out.push(`Submission #${i + 1}`);
         out.push("-".repeat(width));
         columns.forEach((c, ci) => {
-            const v = (r[ci] ?? "").replace(/\r\n|\r/g, "\n");
+            const v = (r[ci] ?? "").replace(/\x0d\n|\x0d/g, "\n");
             if (!v) return;
             if (v.includes("\n")) {
                 out.push(`${c.header}:`);
@@ -362,7 +332,7 @@ export function toHtml(payload: ExportPayload): string {
     const head = columns.map(c => `<th>${esc(c.header)}</th>`).join("");
     const body = rows.map(r =>
         `<tr>${r.map(cell => {
-            const lines = cell.split(/\r\n|\r|\n/);
+            const lines = cell.split(/\x0d\n|\x0d|\n/);
             return `<td>${lines.map(esc).join("<br/>")}</td>`;
         }).join("")}</tr>`
     ).join("\n");

@@ -1,51 +1,26 @@
-"use client";
-
-import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Bot, Code, Blocks } from "lucide-react";
-import { Suspense } from "react";
+import type { ResourceCategory } from "@/types";
 
-function CategoryTabs() {
-    const searchParams = useSearchParams();
-    const category = searchParams.get("category");    const tabs = [
-        { label: "AI / ML", value: "AIML", icon: Bot, color: "blue" },
-        { label: "DSA", value: "DSA", icon: Code, color: "purple" },
-        { label: "General", value: "General", icon: Blocks, color: "green" },
-    ];
+const categories = [
+    { label: "AI / ML", value: "AIML", icon: Bot },
+    { label: "DSA", value: "DSA", icon: Code },
+    { label: "General", value: "General", icon: Blocks },
+];
 
+export default function ResourceCategoryTabs({ activeCategory }: { activeCategory: ResourceCategory }) {
     return (
-        <div className="flex justify-center gap-3 mb-12 flex-wrap px-3">
-            {tabs.map((tab) => {
-                const isActive = category === tab.value;
-                const activeClasses =
-                    tab.color === "blue"
-                        ? "bg-blue-600 text-white border-blue-500 shadow-lg shadow-blue-500/25"
-                        : tab.color === "purple"
-                          ? "bg-purple-600 text-white border-purple-500 shadow-lg shadow-purple-500/25"
-                          : "bg-emerald-600 text-white border-emerald-500 shadow-lg shadow-emerald-500/25";
-                return (
-                    <Link
-                        key={tab.value}
-                        href={`/resources?category=${tab.value}`}
-                        className={
-                            `flex items-center gap-2 px-6 py-3 rounded-full text-sm font-bold transition-all duration-300 border ` +
-                            (isActive ? activeClasses : "bg-white/5 text-gray-400 border-white/10 hover:bg-white/10 hover:text-white")
-                        }
-                        aria-current={isActive ? "page" : undefined}
-                    >
-                        <tab.icon size={16} />
-                        {tab.label}
-                    </Link>
-                );
-            })}
-        </div>
-    );
-}
-
-export default function ResourceCategoryTabs() {
-    return (
-        <Suspense fallback={<div className="flex justify-center gap-3 mb-12"><div className="h-12" /></div>}>
-            <CategoryTabs />
-        </Suspense>
+        <nav aria-label="Resource categories" className="mb-10 flex flex-wrap justify-center gap-1.5 px-3 sm:gap-3">
+            {categories.map(({ label, value, icon: Icon }) => (
+                <Link
+                    key={value}
+                    href={`/resources?category=${value}`}
+                    className="nav-item border border-white/10 bg-white/5 px-3 sm:px-5"
+                    aria-current={activeCategory === value ? "page" : undefined}
+                >
+                    <Icon size={16} aria-hidden="true" className="hidden sm:block" />{label}
+                </Link>
+            ))}
+        </nav>
     );
 }

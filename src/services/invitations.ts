@@ -1,13 +1,13 @@
 import { db } from "@/lib/firebase";
-import { collection, query, where, onSnapshot } from "firebase/firestore";
+import { and, collection, or, query, where, onSnapshot } from "firebase/firestore";
 import { TeamInvitation, StudentSearchResult, AvailableTeam } from "@/types";
 import { callRegistrationsApi } from "./registrations";
 
 // --- Search Students ---
 // Runs on the server: students cannot read other students' profiles.
-export async function searchStudents(searchTerm: string): Promise<StudentSearchResult[]> {
+export async function searchStudents(searchTerm: string, eventId: string): Promise<StudentSearchResult[]> {
     if (!searchTerm || searchTerm.trim().length < 2) return [];
-    const { students } = await callRegistrationsApi<{ students: StudentSearchResult[] }>("searchStudents", { term: searchTerm });
+    const { students } = await callRegistrationsApi<{ students: StudentSearchResult[] }>("searchStudents", { term: searchTerm, eventId });
     return students;
 }
 
@@ -61,7 +61,11 @@ export function subscribeToTeamInvitations(
     const registrationId = `${eventId}_${senderId}`;
     const q = query(
         collection(db, "invitations"),
-        where("registrationId", "==", registrationId)
+        and(
+            where("registrationId", "==", registrationId),
+            // The leader sends invites, but receives join requests.
+            or(where("senderId", "==", senderId), where("targetUserId", "==", senderId))
+        )
     );
 
     return onSnapshot(q, (snapshot) => {

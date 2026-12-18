@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useCallback, ReactNode } from "react";
+import { createContext, useContext, useState, useCallback, useMemo, ReactNode } from "react";
 import { CheckCircle, AlertTriangle, Info, XCircle, X } from "lucide-react";
 
 // --- Types ---
@@ -51,25 +51,25 @@ const ICON_MAP: Record<ToastType, typeof CheckCircle> = {
 
 const COLOR_MAP: Record<ToastType, { bg: string; border: string; icon: string; text: string }> = {
     success: {
-        bg: "bg-green-500/10",
+        bg: "bg-[#0c271c]",
         border: "border-green-500/20",
         icon: "text-green-400",
         text: "text-green-300",
     },
     error: {
-        bg: "bg-red-500/10",
+        bg: "bg-[#321218]",
         border: "border-red-500/20",
         icon: "text-red-400",
         text: "text-red-300",
     },
     warning: {
-        bg: "bg-yellow-500/10",
+        bg: "bg-[#302510]",
         border: "border-yellow-500/20",
         icon: "text-yellow-400",
         text: "text-yellow-300",
     },
     info: {
-        bg: "bg-blue-500/10",
+        bg: "bg-[#14213c]",
         border: "border-blue-500/20",
         icon: "text-blue-400",
         text: "text-blue-300",
@@ -96,20 +96,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         [removeToast]
     );
 
-    const contextValue: ToastContextType = {
+    const contextValue = useMemo<ToastContextType>(() => ({
         toast: addToast,
         success: (msg) => addToast(msg, "success"),
         error: (msg) => addToast(msg, "error"),
         warning: (msg) => addToast(msg, "warning"),
         info: (msg) => addToast(msg, "info"),
-    };
+    }), [addToast]);
 
     return (
         <ToastContext.Provider value={contextValue}>
             {children}
 
             {/* Toast container, fixed top-right */}
-            <div className="fixed top-4 right-4 z-[100] flex flex-col gap-3 pointer-events-none max-w-sm w-full">
+            <div className="fixed top-4 right-4 z-[100] flex flex-col gap-3 pointer-events-none max-w-sm w-[calc(100%-2rem)]">
                 {toasts.map((t) => {
                     const Icon = ICON_MAP[t.type];
                     const colors = COLOR_MAP[t.type];
@@ -117,15 +117,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                     return (
                         <div
                             key={t.id}
-                            className={`pointer-events-auto animate-in slide-in-from-right-5 fade-in duration-300 ${colors.bg} ${colors.border} border backdrop-blur-xl rounded-xl p-4 shadow-2xl shadow-black/30 flex items-start gap-3`}
+                            role={t.type === "error" ? "alert" : "status"}
+                            className={`pointer-events-auto animate-in slide-in-from-right-5 fade-in duration-300 ${colors.bg} ${colors.border} border rounded-xl p-4 shadow-2xl shadow-black/30 flex items-start gap-3`}
                         >
                             <Icon className={`${colors.icon} shrink-0 mt-0.5`} size={18} />
-                            <p className={`${colors.text} text-sm font-medium flex-1`}>
+                            <p className={`${colors.text} text-sm font-medium min-w-0 flex-1 [overflow-wrap:anywhere]`}>
                                 {t.message}
                             </p>
                             <button
                                 onClick={() => removeToast(t.id)}
-                                className="text-gray-500 hover:text-white transition-colors shrink-0"
+                                className="grid size-8 -my-1.5 place-items-center text-gray-300 hover:text-white transition-colors shrink-0"
                                 aria-label="Dismiss notification"
                             >
                                 <X size={14} />

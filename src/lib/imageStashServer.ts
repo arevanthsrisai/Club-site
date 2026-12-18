@@ -1,11 +1,10 @@
+import { MediaUploadError, readMediaForm, sniffMediaUpload } from "@/lib/mediaUploadServer";
 import { createHash } from "crypto";
 import type { ServerAuthContext } from "@/lib/serverAuthz";
 import { hasPermission } from "@/lib/serverAuthz";
 import {
-    MAX_GALLERY_UPLOAD_BYTES,
     extFor,
     losslesslyOptimize,
-    sniffMedia,
 } from "@/lib/objectStorage";
 
 /**
@@ -35,14 +34,7 @@ export function canDeleteFromStash(ctx: ServerAuthContext | null): boolean {
     return hasPermission(ctx, "gallery.manage");
 }
 
-export class ImageUploadError extends Error {
-    status: number;
-    constructor(message: string, status = 400) {
-        super(message);
-        this.name = "ImageUploadError";
-        this.status = status;
-    }
-}
+export { MediaUploadError as ImageUploadError };
 
 export interface ValidatedImageUpload {
     file: File;
@@ -55,34 +47,14 @@ export interface ValidatedImageUpload {
 
 /** Reads and validates the `file` field of a multipart request. */
 export async function readImageUpload(request: Request): Promise<ValidatedImageUpload> {
-    let form: FormData;
-    try {
-        form = await request.formData();
-    } catch {
-        throw new ImageUploadError("Expected a multipart form with an image file.", 400);
-    }
-
-    const file = form.get("file");
-    if (!(file instanceof File)) {
-        throw new ImageUploadError("No file provided.", 400);
-    }
-    if (file.size === 0) {
-        throw new ImageUploadError("The selected file is empty.", 400);
-    }
-    if (file.size > MAX_GALLERY_UPLOAD_BYTES) {
-        throw new ImageUploadError(
-            `Image must be smaller than ${Math.round(MAX_GALLERY_UPLOAD_BYTES / 1024 / 1024)} MB.`,
-            413,
-        );
-    }
-
+    const { file } = await readMediaForm(request);
     const original = Buffer.from(await file.arrayBuffer());
-    const sniffed = sniffMedia(original, file.type);
+    const sniffed = await sniffMediaUpload(original);
     if (!sniffed) {
-        throw new ImageUploadError("Unsupported file content (jpg/png/gif/webp/avif only).", 400);
+        throw new MediaUploadError("Unsupported file content (jpg/png/gif/webp/avif only).", 400);
     }
     if (sniffed.type !== "image") {
-        throw new ImageUploadError("The Image Stash accepts images only.", 400);
+        throw new MediaUploadError("The Image Stash accepts images only.", 400);
     }
 
     const optimized = await losslesslyOptimize(original, sniffed.contentType);

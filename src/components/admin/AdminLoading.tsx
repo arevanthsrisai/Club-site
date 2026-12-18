@@ -1,5 +1,3 @@
-"use client";
-
 import { Loader2 } from "lucide-react";
 
 /**
@@ -14,8 +12,8 @@ function AdminLoading({ label }: { label: string }) {
             aria-live="polite"
             aria-label={label}
         >
-            <Loader2 size={36} className="animate-spin text-blue-500" />
-            <p className="text-gray-400 font-mono text-sm animate-pulse">{label}</p>
+            <Loader2 size={28} aria-hidden="true" className="animate-spin text-blue-300" />
+            <p className="text-gray-400 font-mono text-sm">{label}</p>
         </div>
     );
 }

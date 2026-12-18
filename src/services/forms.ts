@@ -12,7 +12,7 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { getAuthHeaders } from "@/lib/authHeaders";
-import type { Form, FormSubmission, FormStatus } from "@/types/forms";
+import type { Form, FormSubmission, FormStatus, FormField } from "@/types/forms";
 
 // ── Firestore converters/readers ────────────────────────────────────────────
 
@@ -28,6 +28,10 @@ function formFromDoc(snap: QueryDocumentSnapshot<DocumentData>): Form {
     return {
         id: snap.id,
         eventId: typeof d.eventId === "string" ? d.eventId : null,
+        version: d.version ?? 1, kind: d.kind ?? "standard", restricted: !!d.restricted,
+        submissionLimit: d.submissionLimit ?? null, allowEditing: !!d.allowEditing,
+        allowMultiple: d.allowMultiple ?? true, confirmationMessage: d.confirmationMessage ?? "",
+        allowedRoles: [], allowedUsers: [],
         title: typeof d.title === "string" ? d.title : "",
         description: typeof d.description === "string" ? d.description : "",
         status: (["draft", "published", "closed"].includes(d.status) ? d.status : "draft") as FormStatus,
@@ -54,7 +58,8 @@ function submissionFromDoc(snap: QueryDocumentSnapshot<DocumentData>): FormSubmi
         userName: typeof d.userName === "string" ? d.userName : "",
         userEmail: typeof d.userEmail === "string" ? d.userEmail : "",
         userId: typeof d.userId === "string" ? d.userId : null,
-        submittedAt: iso(d.submittedAt),
+        submittedAt: iso(d.submittedAt), editedAt: iso(d.editedAt), version: d.version ?? 1,
+        fieldSnapshot: d.fieldSnapshot, reviewStatus: d.reviewStatus ?? "pending",
     };
 }
 
@@ -77,7 +82,7 @@ export function subscribeToPublicForms(
     onUpdate: (forms: Form[]) => void,
     onError?: (error: FirestoreError) => void
 ): () => void {
-    const q = query(collection(db, "forms"), where("status", "==", "published"), orderBy("createdAt", "desc"), limit(100));
+    const q = query(collection(db, "forms"), where("status", "==", "published"), limit(100));
     return onSnapshot(q,
         snap => onUpdate(snap.docs.map(formFromDoc)),
         err => { console.warn("subscribeToPublicForms error:", err); onError?.(err); }
@@ -106,11 +111,11 @@ export function subscribeToFormSubmissions(
     const q = query(
         collection(db, "form_submissions"),
         where("formId", "==", formId),
-        orderBy("submittedAt", "desc"),
+
         limit(pageSize)
     );
     return onSnapshot(q,
-        snap => onUpdate(snap.docs.map(submissionFromDoc)),
+        snap => onUpdate(snap.docs.map(submissionFromDoc).sort((a,b)=>(b.submittedAt ?? "").localeCompare(a.submittedAt ?? ""))),
         err => { console.warn("subscribeToFormSubmissions error:", err); onError?.(err); }
     );
 }
@@ -143,8 +148,8 @@ export class ApiError extends Error {
 }
 
 /** Create or save a form through the server route. Returns the doc id. */
-export async function saveForm(payload: unknown, id?: string | null): Promise<{ id: string }> {
-    return postJson<{ id: string }>("/api/admin/forms/save", { id: id ?? null, form: payload });
+export async function saveForm(payload: unknown, id?: string | null): Promise<{ id: string; version:number }> {
+    return postJson<{ id: string; version:number }>("/api/admin/forms/save", { id: id ?? null, form: payload });
 }
 
 /** Delete a form and its submissions (server route, audited). */
@@ -156,14 +161,14 @@ export async function deleteForm(id: string): Promise<{ deletedSubmissions: numb
 export async function exportFormRegistrations(
     form: Form,
     format: string,
-    search?: string
+    search?: string, reviewStatus = "all"
 ): Promise<void> {
     const headers = await getAuthHeaders();
     if (!headers) throw new ApiError("Sign in required.", 401, "UNAUTHENTICATED");
     const res = await fetch("/api/admin/forms/export", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...headers },
-        body: JSON.stringify({ id: form.id, format, search: search || "" }),
+        body: JSON.stringify({ id: form.id, format, reviewStatus, search: search || "" }),
     });
     if (!res.ok) {
         const payload = await res.json().catch(() => null);
@@ -184,11 +189,13 @@ export async function exportFormRegistrations(
 }
 
 /** Public submission through the API route. */
-export async function submitFormAnswers(formId: string, answers: Record<string, unknown>): Promise<{ ok: true; submissionId: string }> {
+export async function submitFormAnswers(formId: string, answers: Record<string, unknown>, options:{requestId:string;version:number;editId:string|null;signedIn:boolean}): Promise<{ ok: true; submissionId: string }> {
+    const headers = await getAuthHeaders();
+    if (!headers && options.signedIn) throw new ApiError("Sign in again to continue.",401);
     const res = await fetch("/api/forms/submit", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ formId, answers }),
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({ formId, answers, ...options }),
     });
     const payload = await res.json().catch(() => null);
     if (!res.ok) {
@@ -201,4 +208,18 @@ export async function submitFormAnswers(formId: string, answers: Record<string, 
         throw err;
     }
     return payload as { ok: true; submissionId: string };
+}
+export interface MyResponse {id:string; fields:FormField[]; answers:FormSubmission["answers"]; submittedAt:string}
+export async function formAccess(form:Form, admin=false) {
+    const data=await postJson<Pick<Form,"version"|"fields"|"legacyFields"|"allowedUsers"|"allowedRoles"> & {responses?:MyResponse[]}>("/api/forms/access",{id:form.id,admin});
+    if (data.version!==form.version) throw new Error("This form changed. Reload to continue.");
+    return {...form,...data};
+}
+export function reviewResponses(formId:string,ids:string[],status:string) {
+    return postJson("/api/admin/forms/review",{formId,ids,status});
+}
+
+export async function searchFormStudents(id:string,term:string) {
+    const data=await postJson<{students:{uid:string;displayName:string;rollNo:string}[]}>("/api/forms/access",{id,term});
+    return data.students;
 }

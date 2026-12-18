@@ -1,22 +1,20 @@
-import { db } from "@/lib/firebase";
-import { collection, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, query, orderBy, where, onSnapshot, runTransaction, Timestamp, getCountFromServer } from "firebase/firestore";
+import { auth, db } from "@/lib/firebase";
+import { onAuthStateChanged } from "firebase/auth";
+import { collection, doc, getDoc, getDocs, setDoc, updateDoc, query, orderBy, where, onSnapshot, serverTimestamp, getCountFromServer } from "firebase/firestore";
 import { AdminProfile, PendingRegistration } from "@/types";
-import { logActivity } from "./audit";
-import { deleteUserData } from "./users";
+import { changeAccess } from "./roles";
+
 import { isPasswordStrong } from "@/lib/schemas";
 import { ClubRole, CTO_ROLE, DEFAULT_ROLE_ID, DEFAULT_ROLES, EX_CORE_ROLE } from "@/lib/roles";
-import { isPendingSignup } from "@/lib/signupRequest";
+
 import { normalizeEmail } from "@/lib/normalizeEmail";
-import { assertEmailNotInUse } from "@/services/emails";
+import { accountScope } from "@/lib/accessPolicy";
 
 function normalizeIncomingEmail(email: string): string {
     const normalized = normalizeEmail(email);
     if (!normalized) throw new Error("Email is required.");
     return normalized;
 }
-
-// --- Constants ---
-const TENURE_DURATION_MS = 2 * 365 * 24 * 60 * 60 * 1000; // 2 Years
 
 // --- Helpers ---
 
@@ -38,28 +36,10 @@ async function checkRoleLimit(role: string): Promise<boolean> {
     return snapshot.data().count < limit;
 }
 
-export async function checkTenure(admin: AdminProfile) {
-    if (admin.role === "CTO") return false; // CTO is immune to tenure expiry
-    // Ex-Core accounts NEVER expire automatically: they are permanent
-    // hand-off records (their club tenure already ended when they moved to
-    // Ex-Core). Their approvedAt timestamp must never trigger deletion. The
-    // exCoreAt marker covers legacy hand-offs that still carry an old role.
-    if (admin.role === EX_CORE_ROLE.id || admin.exCoreAt) return false;
-
-    const startDate = admin.approvedAt || admin.createdAt;
-    if (!startDate) return;
-
-    const start = startDate.toDate().getTime();
-    const now = Date.now();
-
-    if (now - start > TENURE_DURATION_MS) {
-        console.warn(`Tenure expired for ${admin.email}. Deleting account.`);
-        await deleteUserData(admin.uid);
-        await logActivity("SYSTEM", "System", "TENURE_EXPIRED", { targetUid: admin.uid, email: admin.email });
-        // Force logout is handled by Auth listener detecting user deletion
-        return true; // Deleted
-    }
-    return false; // Active
+// Expiry is an authorization decision, not a request to delete an account.
+export async function checkTenure(admin: AdminProfile): Promise<boolean> {
+    if (admin.role === "CTO" || admin.role === "pending" || admin.role === EX_CORE_ROLE.id || "exCoreAt" in admin) return false;
+    return accountScope({ ...admin, status: "active" }) !== "admin";
 }
 
 // --- Admin Management API (RBAC) ---
@@ -70,7 +50,7 @@ export async function createAdminProfile(uid: string, email: string) {
         uid,
         email: normalized,
         role: "pending",
-        createdAt: Timestamp.now()
+        createdAt: serverTimestamp()
     });
 }
 
@@ -79,7 +59,7 @@ export async function getAdminProfile(uid: string): Promise<AdminProfile | null>
         const docRef = doc(db, "admins", uid);
         const docSnap = await getDoc(docRef);
         if (docSnap.exists()) {
-            return docSnap.data() as AdminProfile;
+            return { ...docSnap.data(), uid: docSnap.id } as AdminProfile;
         }
         return null;
     } catch (error) {
@@ -90,21 +70,63 @@ export async function getAdminProfile(uid: string): Promise<AdminProfile | null>
 
 export async function getAllAdmins(): Promise<AdminProfile[]> {
     try {
+        const user = auth.currentUser;
+        if (!user) return [];
+        const profile = await getAdminProfile(user.uid);
+        if (profile?.role !== "CTO") return await readDirectory();
         const q = query(collection(db, "admins"), orderBy("createdAt", "desc"));
         const querySnapshot = await getDocs(q);
-        return querySnapshot.docs.map((doc) => doc.data() as AdminProfile);
+        return querySnapshot.docs.map(d => ({ ...d.data(), uid: d.id } as AdminProfile));
     } catch (error) {
         console.warn("Error fetching all admins:", error);
         return [];
     }
 }
 
+async function readDirectory(signal?: AbortSignal): Promise<AdminProfile[]> {
+    const headers = await getAuthHeaders();
+    if (!headers || signal?.aborted) return [];
+    const response = await fetch("/api/admin/team-directory", { headers, signal, cache: "no-store" });
+    if (!response.ok) return [];
+    const result = await response.json();
+    return result.members;
+}
+
 export function subscribeToAllAdmins(callback: (admins: AdminProfile[]) => void) {
-    const q = query(collection(db, "admins"), orderBy("createdAt", "desc"));
-    return onSnapshot(q, (snapshot) => {
-        const admins = snapshot.docs.map((doc) => doc.data() as AdminProfile);
-        callback(admins);
+    // Only the CTO needs raw, live profiles for account management. Other
+    // team pages refresh the safe projection, not a client-side filtered list.
+    let cancel = () => {};
+    const unsubscribe = onAuthStateChanged(auth, user => {
+        cancel();
+        callback([]);
+        if (!user) return;
+        let stop = () => {};
+        const watch = onSnapshot(doc(db, "admins", user.uid), { includeMetadataChanges: true }, snapshot => {
+            if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+            stop();
+            const profile = snapshot.data();
+            if (accountScope(profile) !== "admin") return callback([]);
+            if (profile?.role === "CTO") {
+                const q = query(collection(db, "admins"), orderBy("createdAt", "desc"));
+                stop = onSnapshot(q, { includeMetadataChanges: true }, list => {
+                    if (!list.metadata.fromCache) callback(list.docs.map(d => ({ ...d.data(), uid: d.id } as AdminProfile)));
+                }, () => callback([]));
+                return;
+            }
+            const controller = new AbortController();
+            let timer: ReturnType<typeof setTimeout>;
+            const refresh = async () => {
+                const members = await readDirectory(controller.signal).catch(() => []);
+                if (controller.signal.aborted) return;
+                callback(members);
+                timer = setTimeout(refresh, 30000);
+            };
+            void refresh();
+            stop = () => { controller.abort(); clearTimeout(timer); };
+        }, () => { stop(); callback([]); });
+        cancel = () => { watch(); stop(); };
     });
+    return () => { unsubscribe(); cancel(); };
 }
 
 export async function isSystemInitialized(): Promise<boolean> {
@@ -119,31 +141,10 @@ export async function isSystemInitialized(): Promise<boolean> {
 }
 
 export async function updateAdminRole(uid: string, role: string, actorUid?: string, actorName?: string) {
-    // 1. Check Limit
-    if (!(await checkRoleLimit(role))) {
-        throw new Error(`Role limit reached for ${role}. Cannot assign.`);
-    }
-
-    await updateDoc(doc(db, "admins", uid), { role });
-
-    if (actorUid) {
-        await logActivity(actorUid, actorName || "Unknown", "UPDATE_ROLE", { targetUid: uid, newRole: role });
-    }
+    await changeAccess({action:'assign',uid,role});
 }
-
-// Gives a full role to targetUid and moves its current holder back to the default role, in one step.
-export async function replaceRoleHolder(targetUid: string, replacedUid: string, role: string, actorUid?: string, actorName?: string) {
-    if (role === CTO_ROLE.id) throw new Error("Use the Doomsday console to hand over the CTO role.");
-    await runTransaction(db, async (transaction) => {
-        const replacedRef = doc(db, "admins", replacedUid);
-        const replaced = await transaction.get(replacedRef);
-        if (replaced.data()?.role !== role) throw new Error("That member no longer holds this role. Refresh and try again.");
-        transaction.update(replacedRef, { role: DEFAULT_ROLE_ID });
-        transaction.update(doc(db, "admins", targetUid), { role });
-    });
-    if (actorUid) {
-        await logActivity(actorUid, actorName || "Unknown", "REPLACE_ROLE", { role, targetUid, replacedUid });
-    }
+export async function replaceRoleHolder(uid: string, replace: string, role: string, actorUid?: string, actorName?: string) {
+    await changeAccess({action:'assign',uid,replace,role});
 }
 
 export async function updateAdminProfileData(uid: string, data: Partial<AdminProfile>) {
@@ -165,40 +166,6 @@ export async function deleteAdmin(uid: string) {
     }
 }
 
-// --- Doomsday (CTO Transfer) ---
-export async function transferCTORole(currentCTOUid: string, targetEmail: string) {
-    // This requires a transaction to be safe
-    // 1. Find target user by email (normalized so case differences never miss)
-    const normalizedTarget = normalizeEmail(targetEmail) ?? targetEmail;
-    const adminsRef = collection(db, "admins");
-    const q = query(adminsRef, where("email", "==", normalizedTarget));
-    const querySnapshot = await getDocs(q);
-
-    if (querySnapshot.empty) {
-        throw new Error("Target admin not found");
-    }
-
-    const targetAdmin = querySnapshot.docs[0];
-    const targetUid = targetAdmin.id;
-
-    if (targetUid === currentCTOUid) {
-        throw new Error("You cannot transfer role to yourself");
-    }
-
-    await runTransaction(db, async (transaction) => {
-        // 2. Double check current user is still CTO (security)
-        const currentAdminRef = doc(db, "admins", currentCTOUid);
-        const currentAdminSnap = await transaction.get(currentAdminRef);
-        if (currentAdminSnap.data()?.role !== "CTO") {
-            throw new Error("You are not authorized to perform this action");
-        }
-
-        // 3. Update roles
-        transaction.update(currentAdminRef, { role: "Mentor" }); // Old CTO becomes Mentor
-        transaction.update(doc(db, "admins", targetUid), { role: "CTO" }); // New CTO
-    });
-}
-
 // --- Pending Registrations (The "Dummy Table") ---
 
 export async function createPendingRegistration(uid: string, email: string) {
@@ -206,7 +173,7 @@ export async function createPendingRegistration(uid: string, email: string) {
     // We use the UID as the document ID so we can easily link it to the Auth user
     await setDoc(doc(db, "pending_registrations", uid), {
         email: normalized,
-        requestedAt: Timestamp.now()
+        requestedAt: serverTimestamp()
     });
 }
 
@@ -236,82 +203,14 @@ export function subscribeToPendingRegistrations(callback: (regs: PendingRegistra
             return tB - tA;
         });
         callback(regs);
-    });
+    }, () => callback([]));
 }
 
 export async function approveRegistration(uid: string, actorUid?: string, actorName?: string) {
-    const adminRef = doc(db, "admins", uid);
-    const pendingRef = doc(db, "pending_registrations", uid);
-    const [adminSnap, pendingSnap] = await Promise.all([getDoc(adminRef), getDoc(pendingRef)]);
-    const adminData = adminSnap.exists() ? adminSnap.data() : undefined;
-    const pendingData = pendingSnap.exists() ? pendingSnap.data() : undefined;
-
-    // A request can only be approved while its account is genuinely pending.
-    // A stale pending_registrations doc can outlive signup (for example after
-    // self-service Ex-Core onboarding); approving it would silently turn the
-    // Ex-Core account into an onboarding Activator with admin authority.
-    if (!isPendingSignup(adminData?.role)) {
-        throw new Error("This account is no longer pending — refresh the list.");
-    }
-
-    const rawEmail = adminData?.email ?? pendingData?.email;
-    if (!rawEmail) {
-        throw new Error("Registration request not found");
-    }
-
-    const email = normalizeIncomingEmail(rawEmail);
-    // Maintain the original request time when either record still has it.
-    const createdAt = adminData?.createdAt ?? pendingData?.requestedAt ?? Timestamp.now();
-
-    // Create/Update the Admin Profile with 'onboarding' status.
-    // Default role is 'Activator' (No limit).
-    // setDoc with merge: true keeps any fields the request already carried.
-    await setDoc(adminRef, {
-        uid,
-        email,
-        role: "Activator",
-        status: "onboarding", // Forces user to fill profile
-        createdAt, // Maintain original request time
-        approvedAt: Timestamp.now() // Tenure Starts Now
-    }, { merge: true });
-
-    // The approval above is authoritative; a failed cleanup must not report
-    // the approval as failed. approveRegistration now refuses to re-approve.
-    if (pendingSnap.exists()) {
-        try {
-            await deleteDoc(pendingRef);
-        } catch (err) {
-            console.warn("Approved, but could not delete the pending request:", err);
-        }
-    }
-
-    if (actorUid) {
-        await logActivity(actorUid, actorName || "Unknown", "APPROVE_ADMIN", { targetUid: uid, email });
-    }
+    await changeAccess({action:'approve',uid});
 }
-
 export async function rejectRegistration(uid: string, actorUid?: string, actorName?: string) {
-    const adminRef = doc(db, "admins", uid);
-    const pendingRef = doc(db, "pending_registrations", uid);
-    const [adminSnap, pendingSnap] = await Promise.all([getDoc(adminRef), getDoc(pendingRef)]);
-    const adminData = adminSnap.exists() ? adminSnap.data() : undefined;
-
-    // Reject deletes the account. Never let a stale request delete an account
-    // that has already been approved or moved to Ex-Core.
-    if (!isPendingSignup(adminData?.role)) {
-        throw new Error("This account is no longer pending — refresh the list.");
-    }
-    if (!adminSnap.exists() && !pendingSnap.exists()) {
-        throw new Error("Registration request not found");
-    }
-
-    // Perform the full data wipe (pending request + admin profile + Auth user).
-    await deleteUserData(uid);
-
-    // Log Audit
-    if (actorUid) {
-        await logActivity(actorUid, actorName || "Unknown", "REJECT_ADMIN", { targetUid: uid });
-    }
+    await changeAccess({action:'reject',uid});
 }
 
 // --- Data Purge ---
@@ -364,4 +263,3 @@ export async function createAdminDirectly(email: string, pass: string, role: str
     }
     return json.uid as string;
 }
-

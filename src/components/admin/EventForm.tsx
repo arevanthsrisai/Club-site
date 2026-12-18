@@ -1,7 +1,9 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import Link from "next/link";
+import { useWorkspace } from "@/components/admin/Workspace";
+
+import { useState } from "react";
+import Link from "@/components/admin/Workspace";
 import { useRouter } from "next/navigation";
 import { createEvent, updateEvent, Event } from "@/lib/api";
 import ImageUpload from "@/components/ui/ImageUpload";
@@ -17,6 +19,7 @@ interface EventFormProps {
 
 export default function EventForm({ initialData, isEdit = false }: EventFormProps) {
     const router = useRouter();
+    const base = useWorkspace();
     const [loading, setLoading] = useState(false);
     const toast = useToast();
     const [dateError, setDateError] = useState("");
@@ -30,6 +33,13 @@ export default function EventForm({ initialData, isEdit = false }: EventFormProp
     const [timeError, setTimeError] = useState("");
     const [formData, setFormData] = useState<Omit<Event, "id"> | Event>(
         {
+            publication:initialData ? initialData.publication || 'published' : 'draft',
+            publishAt:initialData?.publishAt ?? null,
+            registrationOpensAt:initialData?.registrationOpensAt ?? null,
+            registrationClosesAt:initialData?.registrationClosesAt ?? null,
+            rules:initialData?.rules || '', eligibleClasses:initialData?.eligibleClasses || [],
+            maxTeams:initialData?.maxTeams ?? null, requireApproval:!!initialData?.requireApproval,
+            requireVerified:!!initialData?.requireVerified,
             title: initialData?.title || "",
             date: initialData?.date || "",
             time: initialData?.time || "",
@@ -53,7 +63,7 @@ export default function EventForm({ initialData, isEdit = false }: EventFormProp
     // Validate the whole form and surface at most the first problem inline.
     const validate = (): string => {
         if (!formData.title.trim()) return "Give the event a title.";
-        if (!dateInput) return "Pick the event date.";
+        if (!dateInput && formData.publication !== 'draft') return "Pick the event date.";
         if ((formData.minTeamSize ?? 1) < 1) return "Minimum team size must be at least 1.";
         if ((formData.maxTeamSize ?? 1) < (formData.minTeamSize ?? 1)) return "Maximum team size cannot be smaller than the minimum.";
         if (formData.maxParticipants !== undefined && (formData.maxParticipants as number) < (formData.maxTeamSize ?? 1)) {
@@ -109,11 +119,11 @@ export default function EventForm({ initialData, isEdit = false }: EventFormProp
             } else {
                 await createEvent(formData);
             }
-            router.push("/admin/events");
+            router.push(`${base}/events`);
             router.refresh();
         } catch (error) {
             console.error("Failed to save event", error);
-            toast.error("Failed to save event. Check console.");
+            toast.error(error instanceof Error ? error.message : 'Unable to save.');
             setLoading(false);
         }
     };
@@ -158,7 +168,7 @@ export default function EventForm({ initialData, isEdit = false }: EventFormProp
                         <input
                             id="event-date"
                             type="date"
-                            required
+                            required={formData.publication !== 'draft'}
                             className="w-full bg-black/40 border border-white/10 rounded-lg p-3 text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 pl-10 [color-scheme:dark]"
                             value={dateInput}
                             onChange={e => handleDateChange(e.target.value)}
@@ -275,6 +285,33 @@ export default function EventForm({ initialData, isEdit = false }: EventFormProp
                 </div>
             </div>
 
+            <fieldset className="grid gap-4 sm:grid-cols-2 text-sm text-gray-200">
+                <legend className="font-bold mb-3">Publication & registration · India time</legend>
+                <label>Visibility
+                    <select className="mt-2 w-full rounded-lg bg-zinc-900 p-3" value={formData.publication} onChange={e => setFormData({...formData,publication:e.target.value as Event['publication']})}>
+                        <option value="draft">Private draft / unpublish</option><option value="published">Published</option>
+                        <option value="scheduled">Schedule publication</option><option value="archived">Archived (private)</option>
+                    </select>
+                </label>
+                <label>Registration
+                    <select className="mt-2 w-full rounded-lg bg-zinc-900 p-3" value={formData.registrationStatus} onChange={e => setFormData({...formData,registrationStatus:e.target.value as Event['registrationStatus']})}>
+                        <option value="upcoming">Upcoming · open at start below</option><option value="open">Open within window</option><option value="closed">Closed (override)</option>
+                    </select>
+                </label>
+                {(['publishAt','registrationOpensAt','registrationClosesAt'] as const).map(key => {
+                    if (key === 'publishAt' && formData.publication !== 'scheduled') return null;
+                    const stamp = formData[key];
+                    return <label key={key}>{({publishAt:'Publish at',registrationOpensAt:'Registration opens',registrationClosesAt:'Registration closes'})[key]}
+                        <input type="datetime-local" required={key === 'publishAt'} className="mt-2 w-full rounded-lg bg-zinc-900 p-3" value={stamp ? new Date(stamp+330*60000).toISOString().slice(0,16) : ''}
+                            onChange={e => setFormData({...formData,[key]:e.target.value ? Date.parse(`${e.target.value}:00+05:30`) : null})}/>
+                    </label>;
+                })}
+                <label>Maximum teams<input type="number" min={1} placeholder="Unlimited" className="mt-2 w-full rounded-lg bg-zinc-900 p-3" value={formData.maxTeams ?? ''} onChange={e => setFormData({...formData,maxTeams:e.target.value ? Number(e.target.value) : null})}/></label>
+                <label>Eligible classes (comma separated)<input className="mt-2 w-full rounded-lg bg-zinc-900 p-3" placeholder="All classes" defaultValue={formData.eligibleClasses?.join(', ')} onChange={e => setFormData({...formData,eligibleClasses:e.target.value.split(',').map(v => v.trim()).filter(Boolean)})}/></label>
+                <label className="sm:col-span-2">Event rules<textarea maxLength={5000} className="mt-2 w-full rounded-lg bg-zinc-900 p-3" value={formData.rules} onChange={e => setFormData({...formData,rules:e.target.value})}/></label>
+                <label><input type="checkbox" checked={formData.requireApproval} onChange={e => setFormData({...formData,requireApproval:e.target.checked})}/> Require organizer approval</label>
+                <label><input type="checkbox" checked={formData.requireVerified} onChange={e => setFormData({...formData,requireVerified:e.target.checked})}/> Verified profiles only</label>
+            </fieldset>
             {/* Max Participants & Waitlist */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                 <div>
@@ -354,7 +391,7 @@ export default function EventForm({ initialData, isEdit = false }: EventFormProp
             </div>
 
             <div className="pt-4 border-t border-white/10 flex justify-end gap-4">
-                <Link href="/admin/events" className="px-6 py-3 rounded-lg text-gray-400 hover:text-white transition-colors flex items-center gap-2">
+                <Link href="~/events" className="px-6 py-3 rounded-lg text-gray-400 hover:text-white transition-colors flex items-center gap-2">
                     <X size={18} /> Cancel
                 </Link>
                 <button

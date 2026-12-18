@@ -6,7 +6,7 @@
  * is untouched by this system.
  */
 
-export const FORM_FIELDS = ["shortText", "longText", "email", "phone", "number", "date", "singleChoice", "multiChoice", "dropdown", "checkbox"] as const;
+export const FORM_FIELDS = ["shortText", "longText", "email", "phone", "number", "date", "singleChoice", "multiChoice", "dropdown", "checkbox", "time", "student", "file", "terms", "section"] as const;
 export type FormFieldType = (typeof FORM_FIELDS)[number];
 
 export type FormStatus = "draft" | "published" | "closed";
@@ -15,6 +15,7 @@ export interface FormField {
     id: string;
     type: FormFieldType;
     label: string;
+    condition?: { fieldId: string; equals: string };
     helpText?: string;
     required: boolean;
     placeholder?: string;
@@ -26,12 +27,25 @@ export interface FormField {
     defaultValue?: string | number | boolean | string[] | null;
 }
 
-export interface Form {
+export interface FormSettings {
+    kind: "standard" | "attendance";
+    submissionLimit: number | null;
+    allowMultiple: boolean;
+    allowEditing: boolean;
+    confirmationMessage: string;
+    allowedUsers: string[];
+    allowedRoles: string[];
+}
+
+export interface Form extends FormSettings {
+    restricted: boolean;
+    version: number;
+    legacyFields?: FormField[];
     id: string;
     title: string;
     description: string;
     status: FormStatus;
-    /** The event this form belongs to. Every form must be associated with an event. */
+    /** The event this form belongs to. Null for a standalone form. */
     eventId: string | null;
     /** ISO 8601 strings (or null). UI types show a local picker. */
     opensAt: string | null;
@@ -46,6 +60,10 @@ export interface Form {
 }
 
 export interface FormSubmission {
+    version?: number;
+    fieldSnapshot?: FormField[];
+    reviewStatus?: "pending" | "approved" | "rejected";
+    editedAt?: string | null;
     id: string;
     formId: string;
     /** The event this submission belongs to (denormalised from the parent form for fast event-scoped queries). */

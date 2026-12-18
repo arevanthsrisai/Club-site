@@ -68,13 +68,13 @@ for cmd in git curl node npm nginx ufw systemctl python3; do
 done
 if command -v node >/dev/null 2>&1; then
     NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
-    if [ "$NODE_MAJOR" = "22" ]; then
-        ok "Node $(node -v) matches engines.node (22.x)"
+    if [ "$NODE_MAJOR" = "26" ] && node -e 'const [,m,p]=process.versions.node.split(".").map(Number);process.exit(m>15 || (m===15 && p>=1)?0:1)'; then
+        ok "Node $(node -v) matches engines.node (26.x)"
     else
-        check_ "Node $(node -v); the app pins engines.node 22.x — install Node 22 (NodeSource setup_22.x)"
+        check_ "Node $(node -v); the app pins engines.node 26.x — install Node 26.15.1 or later in 26.x (NodeSource setup_26.x)"
     fi
 else
-    check_ "No Node.js yet — install Node 22 per DEPLOY.md §1"
+    check_ "No Node.js yet — install Node 26.15.1 or later in 26.x per DEPLOY.md §1"
 fi
 command -v nginx >/dev/null 2>&1 && ok "nginx present" || check_ "nginx not installed yet (DEPLOY.md §1)"
 command -v python3 >/dev/null 2>&1 || check_ "python3 missing — the runtime.env sanity check (DEPLOY.md §3) uses it"

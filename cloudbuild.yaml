@@ -20,6 +20,10 @@ steps:
       - 'NEXT_PUBLIC_FIREBASE_APP_ID=$_NEXT_PUBLIC_FIREBASE_APP_ID'
       - '--build-arg'
       - 'NEXT_PUBLIC_FIRESTORE_DATABASE_ID=$_NEXT_PUBLIC_FIRESTORE_DATABASE_ID'
+      - '--build-arg'
+      - 'NEXT_PUBLIC_SITE_URL=$_NEXT_PUBLIC_SITE_URL'
+      - '--build-arg'
+      - 'NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID=$_NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID'
       - '.'
 
   # Push to Artifact Registry
@@ -67,6 +71,8 @@ images:
 
 substitutions:
   # Firebase values embedded into the browser bundle during the Docker build
+  _NEXT_PUBLIC_SITE_URL: ''
+  _NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID: ''
   _NEXT_PUBLIC_FIRESTORE_DATABASE_ID: '(default)'
 
   # Cloud Run runtime environment variables

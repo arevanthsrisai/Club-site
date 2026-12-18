@@ -1,7 +1,7 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
-import { getFirestore, type Firestore } from "firebase/firestore";
+import { connectFirestoreEmulator, getFirestore, type Firestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
-import { getAuth } from "firebase/auth";
+import { connectAuthEmulator, initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence } from "firebase/auth";
 
 const firebaseConfig = {
     apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || "mock-key",
@@ -18,12 +18,17 @@ const firebaseConfig = {
 
 const analyticsEnabled = Boolean(process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID);
 
-import { getAnalytics, isSupported } from "firebase/analytics";
+
 
 // Initialize Firebase
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 export const storage = getStorage(app);
-export const auth = getAuth(app);
+// Password and TOTP sign-in need no OAuth popup resolver or Google iframe.
+export const auth = initializeAuth(app, {
+    persistence: [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence],
+});
+const demo = typeof window !== 'undefined' && window.location.hostname === '127.0.0.1' && firebaseConfig.projectId === 'demo-relu';
+if (demo && !auth.emulatorConfig) connectAuthEmulator(auth, 'http://127.0.0.1:9197', { disableWarnings: true });
 
 // Firestore is initialized lazily on first access. The database ID is a
 // runtime requirement: we must never silently connect to the default
@@ -49,6 +54,7 @@ function resolveDb(): Firestore {
     if (!_db) {
         const databaseId = getDatabaseId();
         _db = getFirestore(app, databaseId);
+        if (demo || (typeof window === 'undefined' && firebaseConfig.projectId === 'demo-relu' && process.env.FIRESTORE_EMULATOR_HOST === '127.0.0.1:8197')) connectFirestoreEmulator(_db, '127.0.0.1', 8197);
     }
     return _db;
 }
@@ -83,7 +89,7 @@ export function enableAnalytics() {
         );
         return;
     }
-    isSupported().then((supported) => {
-        if (supported) getAnalytics(app);
-    });
+    void import('firebase/analytics').then(async ({ isSupported, getAnalytics }) => {
+        if (await isSupported()) getAnalytics(app);
+    }).catch(() => console.warn('Analytics unavailable'));
 }

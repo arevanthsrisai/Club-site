@@ -1,12 +1,3 @@
-/**
- * Rate limiting for API routes.
- *
- * Uses an in-memory sliding window counter. Designed to be swappable
- * for Redis-backed implementation in multi-instance deployments.
- *
- * Key format: "ratelimit:{action}:{uid}" — per-user, per-action limits.
- */
-
 type RateLimitStore = {
     increment(key: string, windowMs: number): Promise<{ count: number; resetAt: number }>;
     reset(key: string): Promise<void>;
@@ -57,8 +48,30 @@ class InMemoryRateLimitStore implements RateLimitStore {
     }
 }
 
-// Singleton store — replace with Redis implementation for multi-instance deployments
-const store: RateLimitStore = new InMemoryRateLimitStore();
+// One stable, opaque document per subject/action. Expired windows reset even
+// before Firestore TTL removes idle documents. Never fail open on an outage.
+async function bucketFor(key: string) {
+    const { createHash } = await import('node:crypto');
+    const { getAdminFirestore } = await import('./firebaseAdmin.ts');
+    return getAdminFirestore().collection('_rateLimits').doc(createHash('sha256').update(key).digest('hex'));
+}
+const distributed: RateLimitStore = {
+    async increment(key, windowMs) {
+        const ref = await bucketFor(key);
+        return ref.firestore.runTransaction(async tx => {
+            const prior = (await tx.get(ref)).data();
+            const now = Date.now();
+            const next = prior && prior.resetAt > now
+                ? { count: prior.count + 1, resetAt: prior.resetAt as number }
+                : { count: 1, resetAt: now + windowMs };
+            tx.set(ref, { ...next, expiresAt: new Date(next.resetAt) });
+            return next;
+        });
+    },
+    async reset(key) { await (await bucketFor(key)).delete(); },
+};
+const store: RateLimitStore = process.env.NODE_ENV === 'production' || process.env.FIRESTORE_EMULATOR_HOST
+    ? distributed : new InMemoryRateLimitStore();
 
 export interface RateLimitConfig {
     /** Maximum requests allowed in the window */
@@ -71,6 +84,9 @@ export interface RateLimitConfig {
 
 /** Default limits per action — tuned for legitimate student usage */
 export const DEFAULT_RATE_LIMITS: Record<string, RateLimitConfig> = {
+    session: { max: 10, windowMs: 10 * 60_000 },
+    unregister: { max: 5, windowMs: 10 * 60_000 },
+    sendMail: { max: 20, windowMs: 60_000 },
     // Check-in: 5 attempts per 10 min (matches MAX_CHECKIN_FAILURES + buffer)
     checkin: { max: 5, windowMs: 10 * 60 * 1000, keyPrefix: 'checkin' },
     // Feedback: 1 submission per 5 min (only one allowed anyway, but prevents spam)
@@ -101,7 +117,8 @@ export async function checkRateLimit(
     action: string,
     customConfig?: Partial<RateLimitConfig>
 ): Promise<{ allowed: boolean; retryAfterMs?: number; currentCount: number; limit: number; resetAt: number }> {
-    const baseConfig = DEFAULT_RATE_LIMITS[action];
+    const baseConfig = (Object.hasOwn(DEFAULT_RATE_LIMITS, action) ? DEFAULT_RATE_LIMITS[action] : undefined)
+        ?? (customConfig?.max && customConfig.windowMs ? { max: customConfig.max, windowMs: customConfig.windowMs } : undefined);
     if (!baseConfig) {
         // No limit configured for this action — allow
         return { allowed: true, currentCount: 0, limit: Infinity, resetAt: 0 };

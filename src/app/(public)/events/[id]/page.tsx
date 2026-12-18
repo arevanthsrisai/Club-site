@@ -2,39 +2,42 @@
 
 import { useState, useEffect } from "react";
 import Image from "next/image";
-import { subscribeToEvent, subscribeToEventGallery } from "@/lib/api";
+import EventActions from '@/components/public/EventActions';
+import { effectiveEvent, subscribeToEvent } from "@/services/events";
+import { subscribeToEventGallery } from "@/services/gallery";
 import { Event, GalleryImage } from "@/types";
 import { Calendar, Clock, MapPin, Play, Image as ImageIcon, ArrowLeft, Star, Loader2 } from "lucide-react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import Markdown from "@/components/ui/Markdown";
 
 export default function EventDetailPage() {
     const params = useParams();
-    const router = useRouter();
     const eventId = params.id as string;
 
     // State
     const [event, setEvent] = useState<Event | null>(null);
     const [gallery, setGallery] = useState<GalleryImage[]>([]);
     const [loading, setLoading] = useState(true);
+    const [galleryLoading, setGalleryLoading] = useState(true);
 
 
 
     useEffect(() => {
         if (!eventId) return;
-
+        setLoading(true);
+        setGalleryLoading(true);
+        setGallery([]);
         // Subscribe to Event Details
         const unsubEvent = subscribeToEvent(eventId, (updatedEvent) => {
-            setEvent(updatedEvent);
-            // If event is null (deleted), handle 404 behavior if needed, or stick with null state
-            if (!updatedEvent) setLoading(false);
+            setEvent(updatedEvent ? effectiveEvent(updatedEvent) : null);
+            setLoading(false);
         });
 
         // Subscribe to Gallery
         const unsubGallery = subscribeToEventGallery(eventId, (updatedGallery) => {
             setGallery(updatedGallery);
-            setLoading(false);
+            setGalleryLoading(false);
         });
 
         return () => {
@@ -44,14 +47,14 @@ export default function EventDetailPage() {
     }, [eventId]);
 
     if (loading) return (
-        <div className="min-h-screen pt-32 flex flex-col items-center justify-center gap-4">
+        <div role="status" className="min-h-screen pt-32 flex flex-col items-center justify-center gap-4">
             <Loader2 size={40} className="animate-spin text-blue-500" />
             <p className="text-gray-400 text-sm">Loading event…</p>
         </div>
     );
     if (!event) return (
         <div className="min-h-screen pt-32 flex flex-col items-center justify-center gap-4 text-center px-4">
-            <h1 className="text-4xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-purple-600">Event not found</h1>
+            <h1 className="public-title">Event not found</h1>
             <p className="text-gray-400">This event may have been removed or the link is incorrect.</p>
             <Link href="/events" className="mt-2 px-6 py-2.5 rounded-full bg-white/10 border border-white/10 hover:bg-white/20 text-white text-sm font-bold transition-colors">
                 Browse all events
@@ -62,34 +65,35 @@ export default function EventDetailPage() {
     return (
         <div className="min-h-screen pt-32 md:pt-36 pb-12 px-4">
             <div className="max-w-6xl mx-auto">
-                <Link href="/events" className="inline-flex items-center gap-2 text-gray-400 hover:text-white transition-colors text-sm font-medium">
+                <Link href="/events" className="inline-flex min-h-11 items-center gap-2 text-gray-400 hover:text-white transition-colors text-sm font-medium">
                     <ArrowLeft size={18} /> Back to Events
                 </Link>
 
                 {/* Hero Section */}
-                <div className="relative w-full h-[400px] md:h-[500px] rounded-3xl overflow-hidden mb-12 shadow-2xl shadow-blue-900/20">
+                <div className="relative flex items-end pt-28 w-full min-h-[20rem] md:min-h-[26rem] rounded-3xl overflow-hidden mb-12 shadow-2xl shadow-blue-900/20">
                     <Image
                         src={event.image || "/images/event-placeholder.jpg"}
                         alt={event.title}
                         fill
                         sizes="min(calc(100vw - 32px), 1152px)"
+                        loading="eager"
                         className="object-cover"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black via-black/50 to-transparent" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black via-black/75 to-transparent" />
 
-                    <div className="absolute bottom-0 left-0 p-8 md:p-12 w-full">
-                        <h1 className="text-4xl md:text-6xl font-bold text-white mb-4 leading-tight">{event.title}</h1>
+                    <div className="relative p-5 md:p-12 w-full">
+                        <h1 className="text-3xl sm:text-4xl md:text-6xl font-bold text-white mb-4 leading-tight">{event.title}</h1>
 
-                        <div className="flex flex-wrap gap-4 md:gap-8">
-                            <div className="flex items-center gap-2 text-gray-300 bg-white/10 px-4 py-2 rounded-full backdrop-blur-md">
+                        <div className="flex flex-wrap gap-2 md:gap-6">
+                            <div className="flex items-center gap-2 text-gray-300 bg-white/10 px-4 py-2 rounded-full">
                                 <Calendar size={20} className="text-blue-400" />
                                 <span>{event.date}</span>
                             </div>
-                            <div className="flex items-center gap-2 text-gray-300 bg-white/10 px-4 py-2 rounded-full backdrop-blur-md">
+                            <div className="flex items-center gap-2 text-gray-300 bg-white/10 px-4 py-2 rounded-full">
                                 <Clock size={20} className="text-purple-400" />
                                 <span>{event.time || 'Time TBD'}</span>
                             </div>
-                            <div className="flex items-center gap-2 text-gray-300 bg-white/10 px-4 py-2 rounded-full backdrop-blur-md">
+                            <div className="flex items-center gap-2 text-gray-300 bg-white/10 px-4 py-2 rounded-full">
                                 <MapPin size={20} className="text-red-400" />
                                 <span>{event.venue || 'Venue TBD'}</span>
                             </div>
@@ -125,6 +129,8 @@ export default function EventDetailPage() {
 
                     {/* Sidebar */}
                     <div className="space-y-6">
+                        <EventActions event={event}/>
+                        <Link className="inline-flex bg-blue-600 px-4 py-3 rounded-xl text-white" href={`/events?event=${encodeURIComponent(event.id)}`}>Registration & attendance</Link>
                         {/* Rating for past events */}
                         {event.status === 'past' && event.avgRating != null && event.avgRating > 0 && (
                             <div className="bg-white/5 border border-white/10 rounded-2xl p-6">
@@ -165,7 +171,8 @@ export default function EventDetailPage() {
                                                 src={media.src}
                                                 poster={media.thumbnailKey ? `/api/gallery/media?key=${encodeURIComponent(media.thumbnailKey)}` : undefined}
                                                 controls
-                                                preload="metadata"
+                                                preload="none"
+                                            aria-label={media.alt || `${event.title} video`}
                                                 className="w-full h-full object-cover"
                                             />
                                             <div className="absolute top-2 right-2 bg-black/50 px-2 py-1 rounded text-xs text-white flex items-center gap-1 pointer-events-none">
@@ -179,9 +186,9 @@ export default function EventDetailPage() {
                                                 alt={media.alt || "Event Image"}
                                                 width={0}
                                                 height={0}
-                                                sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
+                                                sizes="(max-width: 767px) calc(100vw - 32px), (max-width: 1023px) calc((100vw - 48px) / 2), (max-width: 1184px) calc((100vw - 64px) / 3), 374px"
                                                 loading="lazy"
-                                                className="w-full h-auto hover:scale-105 transition-transform duration-500"
+                                                className="w-full h-auto motion-safe:hover:scale-[1.02] transition-transform duration-200"
                                             />
                                         </div>
                                     )}
@@ -191,7 +198,8 @@ export default function EventDetailPage() {
                     </div>
                 )}
 
-                {gallery.length === 0 && (
+            {galleryLoading && <p role="status" className="text-center text-gray-400">Loading gallery…</p>}
+            {!galleryLoading && gallery.length === 0 && (
                     <div className="border-t border-white/10 pt-16 text-center text-gray-500">
                         <p>No photos or videos uploaded for this event yet.</p>
                     </div>

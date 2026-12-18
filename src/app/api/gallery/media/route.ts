@@ -1,5 +1,7 @@
+import { getAdminContext, hasPermission } from "@/lib/serverAuthz";
+import { deliveryHeaders, resolveMediaRange } from "@/lib/mediaDelivery";
 import { NextResponse } from "next/server";
-import { getStorageConfig, getObject, headObject, validateKey } from "@/lib/objectStorage";
+import { getStorageConfig, streamObject, headObject, validateKey } from "@/lib/objectStorage";
 
 /**
  * Delivery path for media stored on the private Backblaze B2 bucket. The
@@ -23,64 +25,47 @@ export async function GET(request: Request) {
         );
     }
 
-    const key = new URL(request.url).searchParams.get("key") ?? "";
-    if (!key || !validateKey(key)) {
+    const keys = new URL(request.url).searchParams.getAll("key");
+    const key = keys[0];
+    if (keys.length !== 1 || !validateKey(key)) {
         return NextResponse.json({ error: "Invalid object key." }, { status: 400 });
     }
 
+    // Gallery documents are publicly readable. A recovery key is not authorization.
+    const recovery = /^\/?gallery\/[\w-]+\/[0-9a-f-]{36}-private-original\.(mp4|webm)$/.test(key);
+    if (recovery) {
+        const ctx = await getAdminContext(request);
+        if (!ctx?.isAdmin || !hasPermission(ctx, "gallery.manage")) {
+            return new Response(null, { status: 403, headers: { "Cache-Control": "private, no-store" } });
+        }
+    }
     const range = request.headers.get("range");
-
-    if (range) {
-        // Resolve the object size first so we can honour suffix/last-position
-        // ranges and clamp into [0, size-1] like a real Range handler.
+    let selection = null;
+    if (range !== null) {
         const head = await headObject(config, key);
-        if (!head) return NextResponse.json({ error: "Item not found." }, { status: 404 });
-        const size = head.contentLength;
-        if (!size || size <= 0) {
-            return NextResponse.json({ error: "Item not found." }, { status: 404 });
+        const size = head?.contentLength;
+        if (size === undefined) return NextResponse.json({ error: "Item not found." }, { status: 404 });
+        selection = resolveMediaRange(range, size);
+        if (!selection) {
+            return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}`, "Accept-Ranges": "bytes" } });
         }
-
-        const ranged = await getObject(config, key, range);
-        if (!ranged) {
-            // If the ranged fetch is unsupported by the provider, fall back to
-            // serving the whole object — still a valid 200 response.
-            const full = await getObject(config, key);
-            if (!full) return NextResponse.json({ error: "Item not found." }, { status: 404 });
-            return mediaResponse(full.body, full.contentType, key);
-        }
-        return new Response(new Uint8Array(ranged.body), {
-            status: 206,
-            headers: mediaHeaders(ranged.contentType, key, {
-                "Content-Range": `bytes 0-${ranged.body.length - 1}/${size}`,
-            }),
-        });
     }
 
-    const object = await getObject(config, key);
-    if (!object) {
-        return NextResponse.json({ error: "Item not found." }, { status: 404 });
-    }
-    return mediaResponse(object.body, object.contentType, key);
-}
+    let object = await streamObject(config, key, selection?.request);
+    // A provider without range support may still return a full 200.
+    if (!object && selection) object = await streamObject(config, key);
+    if (!object) return NextResponse.json({ error: "Item not found." }, { status: 404 });
 
-function mediaResponse(body: Buffer, contentType: string | undefined, key: string): Response {
-    return new Response(new Uint8Array(body), { status: 200, headers: mediaHeaders(contentType, key) });
-}
-
-function mediaHeaders(
-    contentType: string | undefined,
-    key: string,
-    extra: Record<string, string> = {}
-): Headers {
-    const headers = new Headers();
-    // uuid-unique keys mean re-PUT of the same key never happens: immutable caching is safe.
-    headers.set("Cache-Control", "public, max-age=31536000, immutable");
-    // Content types come from our server-side magic-sniffing allowlist at upload
-    // time (images/videos/PDFs only), never from the browser request.
-    headers.set("Content-Type", contentType ?? "application/octet-stream");
-    headers.set("X-Content-Type-Options", "nosniff");
+    const headers = deliveryHeaders(object.contentType, key.split("/").pop() || "media");
+    headers.set("Cache-Control", recovery ? "private, no-store" : "public, max-age=31536000, immutable");
     headers.set("Accept-Ranges", "bytes");
-    headers.set("Content-Disposition", `inline; filename="${key.split("/").pop() ?? "media"}"`);
-    for (const [name, value] of Object.entries(extra)) headers.set(name, value);
-    return headers;
+    const partial = object.contentRange !== undefined;
+    if (partial ? !selection || object.contentRange !== selection.response || object.contentLength !== selection.length
+        : selection && object.contentLength !== selection.size) {
+        await object.body.cancel();
+        return NextResponse.json({ error: "Unexpected storage response." }, { status: 502 });
+    }
+    if (partial && selection) headers.set("Content-Range", selection.response);
+    if (object.contentLength !== undefined) headers.set("Content-Length", String(object.contentLength));
+    return new Response(object.body, { status: partial ? 206 : 200, headers });
 }

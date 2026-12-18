@@ -1,16 +1,17 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import Modal from "@/components/ui/Modal";
+
+import { useState, useEffect, useCallback } from "react";
 import {
     X, Plus, Search, Loader2, AlertCircle, Send, Check, Clock,
     UserPlus, Users, ArrowLeft, User, Trash2, LogOut
 } from "lucide-react";
 import { Event, UserProfile, TeamInvitation, EventRegistration, AvailableTeam, StudentSearchResult } from "@/types";
 import {
-    searchStudents, sendInvitation, subscribeToTeamInvitations,
+    respondToInvitation, searchStudents, sendInvitation, subscribeToTeamInvitations,
     getAvailableTeams, requestToJoinTeam, deleteTeam, removeTeamMember
 } from "@/lib/api";
-import { useToast } from "@/components/ui/Toast";
 
 interface TeamRegistrationModalProps {
     event: Event;
@@ -39,20 +40,6 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
     const [teamCreated, setTeamCreated] = useState(!!existingRegistration);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
-    const closeRef = useRef<HTMLButtonElement>(null);
-    const toast = useToast();
-
-    // Dialog semantics: Escape (when not mutating) and backdrop close,
-    // initial focus on the close button so keyboard users start oriented.
-    useEffect(() => {
-        const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === "Escape" && !loading) onClose();
-        };
-        document.addEventListener("keydown", onKeyDown);
-        closeRef.current?.focus();
-        return () => document.removeEventListener("keydown", onKeyDown);
-    }, [onClose, loading]);
-
     // Search/Invite State (for Create flow)
     const [searchTerm, setSearchTerm] = useState("");
     const [searchResults, setSearchResults] = useState<StudentSearchResult[]>([]);
@@ -84,9 +71,10 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
         if (!confirm("Remove this member from the team?")) return;
         try {
             await removeTeamMember(event.id, userProfile.uid, targetUserId);
+            onStatusChange?.();
         } catch (e: any) {
             console.error(e);
-            toast.error(e.message || "Failed to remove member.");
+            setError(e.message || "Failed to remove member.");
         }
     };
 
@@ -120,7 +108,7 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
         const timer = setTimeout(async () => {
             setSearching(true);
             try {
-                const results = await searchStudents(searchTerm);
+                const results = await searchStudents(searchTerm, event.id);
                 if (!active) return;
 
                 // Filter out: self and ALREADY ACCEPTED members (who are now part of the team)
@@ -149,7 +137,7 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
             active = false;
             clearTimeout(timer);
         };
-    }, [searchTerm, teamCreated, userProfile.uid, sentInvitations]);
+    }, [searchTerm, teamCreated, userProfile.uid, sentInvitations, event.id]);
 
     // Subscribe to invitation statuses
     useEffect(() => {
@@ -242,7 +230,8 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
         ? sentInvitations.filter(i => i.status === 'pending').length
         : 0;
 
-    const canInviteMore = currentMemberCount < maxSize;
+    const editable = event.registrationStatus === 'open' && !Object.values(existingRegistration?.attendance || {}).some(Boolean);
+    const canInviteMore = editable && currentMemberCount < maxSize;
 
     // Prepare list of members to display
     const leaderInfo = isLeader
@@ -275,20 +264,14 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
 
 
     return (
-        <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Team registration"
-            className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
-            onClick={(e) => { if (e.target === e.currentTarget && !loading) onClose(); }}
-        >
+        <Modal label="Team registration" onDismiss={() => { if (!loading) onClose(); }}>
             <div className="bg-[#111] border border-white/10 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto relative shadow-2xl">
 
                 {/* Header */}
-                <div className="p-6 border-b border-white/10 flex justify-between items-center sticky top-0 bg-[#111] z-10">
+                <div className="p-4 sm:p-6 border-b border-white/10 flex justify-between items-center sm:sticky sm:top-0 bg-[#111] z-10">
                     <div className="flex items-center gap-3">
                         {view !== 'select' && !teamCreated && (
-                            <button onClick={() => setView('select')} className="p-1 hover:bg-white/10 rounded-full text-gray-400 hover:text-white transition-colors">
+                            <button aria-label="Back to team options" onClick={() => setView('select')} className="p-1 hover:bg-white/10 rounded-full text-gray-400 hover:text-white transition-colors">
                                 <ArrowLeft size={20} />
                             </button>
                         )}
@@ -303,17 +286,17 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
                             </p>
                         </div>
                     </div>
-                    <button onClick={onClose} ref={closeRef} aria-label="Close team registration" className="p-2 hover:bg-white/10 rounded-full text-gray-400 hover:text-white transition-colors">
+                    <button onClick={onClose} aria-label="Close team registration" className="p-2 hover:bg-white/10 rounded-full text-gray-400 hover:text-white transition-colors">
                         <X size={20} />
                     </button>
                 </div>
 
                 {/* VIEW 1: Selection */}
                 {view === 'select' && (
-                    <div className="p-8 grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="p-4 sm:p-8 grid grid-cols-1 md:grid-cols-2 gap-6">
                         <button
                             onClick={() => setView('create')}
-                            className="flex flex-col items-center justify-center gap-4 p-8 bg-white/5 border border-white/10 rounded-2xl hover:bg-white/10 hover:border-blue-500/50 hover:shadow-lg hover:shadow-blue-500/10 transition-all group"
+                            className="flex flex-col items-center justify-center gap-4 p-4 sm:p-8 bg-white/5 border border-white/10 rounded-2xl hover:bg-white/10 hover:border-blue-500/50 hover:shadow-lg hover:shadow-blue-500/10 transition-all group"
                         >
                             <div className="w-16 h-16 rounded-full bg-blue-500/20 text-blue-400 flex items-center justify-center group-hover:scale-110 transition-transform">
                                 <Plus size={32} />
@@ -326,7 +309,7 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
 
                         <button
                             onClick={() => setView('join')}
-                            className="flex flex-col items-center justify-center gap-4 p-8 bg-white/5 border border-white/10 rounded-2xl hover:bg-white/10 hover:border-purple-500/50 hover:shadow-lg hover:shadow-purple-500/10 transition-all group"
+                            className="flex flex-col items-center justify-center gap-4 p-4 sm:p-8 bg-white/5 border border-white/10 rounded-2xl hover:bg-white/10 hover:border-purple-500/50 hover:shadow-lg hover:shadow-purple-500/10 transition-all group"
                         >
                             <div className="w-16 h-16 rounded-full bg-purple-500/20 text-purple-400 flex items-center justify-center group-hover:scale-110 transition-transform">
                                 <Users size={32} />
@@ -343,9 +326,10 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
                 {view === 'create' && !teamCreated && (
                     <form onSubmit={handleCreateTeam} className="p-6 space-y-6">
                         <div>
-                            <label className="block text-sm font-bold text-gray-400 mb-2">Team Name <span className="text-red-500">*</span></label>
+                            <label htmlFor="team-name" className="block text-sm font-bold text-gray-400 mb-2">Team Name <span className="text-red-500">*</span></label>
                             <input
                                 type="text"
+                                id="team-name" required
                                 value={teamName}
                                 onChange={(e) => setTeamName(e.target.value)}
                                 className="w-full bg-white/5 border border-white/10 rounded-lg p-3 text-white focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
@@ -369,13 +353,13 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
                         </div>
 
                         {error && (
-                            <div className="bg-red-500/10 border border-red-500/20 p-3 rounded-lg flex items-start gap-2 text-red-400 text-sm">
+                            <div role="alert" className="bg-red-500/10 border border-red-500/20 p-3 rounded-lg flex items-start gap-2 text-red-400 text-sm">
                                 <AlertCircle size={16} className="shrink-0 mt-0.5" />
                                 <span>{error}</span>
                             </div>
                         )}
 
-                        <div className="pt-4 border-t border-white/10 flex justify-end gap-3">
+                        <div className="pt-4 border-t border-white/10 flex flex-wrap justify-end gap-3">
                             <button type="button" onClick={onClose} className="px-4 py-2 text-gray-400 hover:text-white transition-colors">
                                 Cancel
                             </button>
@@ -447,7 +431,7 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
 
                         {/* Error for join requests */}
                         {error && (
-                            <div className="mt-4 bg-red-500/10 border border-red-500/20 p-3 rounded-lg flex items-start gap-2 text-red-400 text-sm">
+                            <div role="alert" className="mt-4 bg-red-500/10 border border-red-500/20 p-3 rounded-lg flex items-start gap-2 text-red-400 text-sm">
                                 <AlertCircle size={16} className="shrink-0 mt-0.5" />
                                 <span>{error}</span>
                             </div>
@@ -459,6 +443,7 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
                 {/* VIEW 4: Manage Team (Invite Members) - Active when teamCreated is true */}
                 {view === 'create' && teamCreated && (
                     <div className="p-6 space-y-6">
+                        {error && <p role="alert" className="text-red-300">{error}</p>}
                         {/* Team Status */}
                         <div className="bg-gradient-to-r from-blue-900/30 to-purple-900/30 border border-blue-500/20 rounded-xl p-4">
                             <div className="flex items-center justify-between mb-3">
@@ -513,7 +498,12 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
                                         {inv.type === 'request' ? (
                                             <div className="flex items-center gap-2">
                                                 <span className="text-xs text-purple-400 font-bold">Request</span>
-                                                {inv.status === 'pending' && <span className="text-xs text-gray-500">Pending Notification</span>}
+                                                {inv.status === 'pending' && editable && (['accepted','rejected'] as const).map(response => <button key={response} disabled={loading} className="p-2 text-blue-300" onClick={async () => {
+                                                    setLoading(true);
+                                                    try { await respondToInvitation(inv.id,response); onStatusChange?.(); }
+                                                    catch (e) { setError(e instanceof Error ? e.message : 'Unable to respond.'); }
+                                                    finally { setLoading(false); }
+                                                }}>{response === 'accepted' ? 'Accept' : 'Decline'}</button>)}
                                             </div>
                                         ) : (
                                             inv.status === 'pending' && (
@@ -527,7 +517,7 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
                                                 <Check size={10} /> Joined
                                             </span>
                                         )}
-                                        {isLeader && (
+                                        {editable && isLeader && inv.status === 'accepted' && (
                                             <button
                                                 onClick={() => handleRemoveMember(inv.userId)}
                                                 className="ml-2 text-gray-400 hover:text-red-400 p-1.5 hover:bg-white/5 rounded-lg transition-colors"
@@ -551,7 +541,8 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
                                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
                                     <input
                                         type="text"
-                                        value={searchTerm}
+                                        aria-label="Search by name or roll number"
+                                    value={searchTerm}
                                         onChange={(e) => setSearchTerm(e.target.value)}
                                         placeholder="Search by name or roll number..."
                                         className="w-full bg-white/5 border border-white/10 rounded-lg pl-10 pr-4 py-3 text-white text-sm focus:border-blue-500 outline-none transition-colors"
@@ -610,7 +601,7 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
                                 <p className="text-gray-500 text-xs">
                                     {currentMemberCount >= minSize ? "Your team is ready!" : `Waiting for ${minSize - currentMemberCount} more members`}
                                 </p>
-                                {isLeader ? (
+                                {!editable ? <span>Roster locked</span> : isLeader ? (
                                     <button onClick={handleDeleteTeam} className="flex items-center gap-1.5 text-red-500 hover:text-red-400 text-xs font-bold transition-colors">
                                         <Trash2 size={12} /> Delete Team
                                     </button>
@@ -628,6 +619,6 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
                 )}
 
             </div>
-        </div>
+        </Modal>
     );
 }

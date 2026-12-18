@@ -159,6 +159,7 @@ async function patchHandler(request: Request): Promise<Response> {
     }
     let emailChanged = false;
 
+    if (uid.includes('/') || (await db.collection('admins').doc(uid).get()).exists) return Response.json({error:'Protected account.'}, {status:403});
     const userDoc = db.collection("users").doc(uid);
     const userSnap = await userDoc.get();
     if (!userSnap.exists) {

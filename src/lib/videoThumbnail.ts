@@ -1,5 +1,6 @@
+import { withVideoSlot } from "./videoCompress.ts";
 import { execFile } from "child_process";
-import { writeFileSync, unlinkSync, readFileSync, existsSync, mkdirSync } from "fs";
+import { writeFileSync, unlinkSync, readFileSync, existsSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { randomUUID } from "crypto";
@@ -38,7 +39,7 @@ export async function generateVideoThumbnail(
         // Try at 1.5s first, fall back to 0.5s, then to first frame
         const timestamps = ["00:00:01.5", "00:00:00.5", "00:00:00"];
         for (const ts of timestamps) {
-            const success = await runFfmpeg(inputPath, outputPath, ts);
+            const success = await withVideoSlot(() => runFfmpeg(inputPath, outputPath, ts));
             if (success && existsSync(outputPath)) {
                 const data = readFileSync(outputPath);
                 if (data.length > 0) {
@@ -66,20 +67,23 @@ function runFfmpeg(inputPath: string, outputPath: string, timestamp: string): Pr
     return new Promise((resolve) => {
         const args = [
             "-y",                   // overwrite output
+            "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-threads", "2", "-filter_threads", "1",
+            "-f", inputPath.endsWith(".webm") ? "matroska" : "mov",
             "-ss", timestamp,       // seek to timestamp
             "-i", inputPath,        // input file
+            "-map_metadata", "-1", "-map", "0:V:0",
             "-vframes", "1",        // extract exactly 1 frame
-            "-vf", `scale=${THUMBNAIL_WIDTH}:-2`, // scale width, preserve aspect ratio (-2 = even)
+            "-vf", `scale='min(iw,${THUMBNAIL_WIDTH})':'min(ih,640)':force_original_aspect_ratio=decrease:force_divisible_by=2`, // scale width, preserve aspect ratio (-2 = even)
             "-q:v", "3",            // JPEG quality (2-5 is good)
             "-f", "image2",         // output format
             outputPath,
         ];
 
-        const child = execFile("ffmpeg", args, {
+        execFile("ffmpeg", args, {
             timeout: FFMPEG_TIMEOUT_MS,
             maxBuffer: 10 * 1024 * 1024, // 10MB stderr buffer
             windowsHide: true,
-        }, (error, _stdout, stderr) => {
+        }, (error) => {
             if (error) {
                 // FFmpeg returns non-zero for many non-fatal warnings;
                 // only treat as failure if output file doesn't exist.

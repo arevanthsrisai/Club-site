@@ -1,3 +1,4 @@
+import { publishDueEvents } from '@/services/eventPublication';
 import { Metadata } from 'next';
 import EventsClient from './EventsClient';
 import { getEvents } from '@/lib/api';
@@ -10,6 +11,7 @@ export const metadata: Metadata = {
 export const revalidate = 0;
 
 export default async function EventsPage() {
+    await publishDueEvents().catch(() => console.warn("Scheduled events unavailable."));
     const events = await getEvents();
     return <EventsClient events={events} />;
 }

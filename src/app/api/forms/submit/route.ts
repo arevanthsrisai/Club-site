@@ -3,7 +3,11 @@ import { verifyAuthToken } from "@/lib/serverAuth";
 import { getAdminFirestore } from "@/lib/firebaseAdmin";
 import { checkRateLimit } from "@/lib/rateLimit";
 import { computeAvailability, AVAILABILITY_MESSAGE, persistableAnswers, toDateOrNull, validateSubmission } from "@/lib/forms";
-import { FieldValue, Timestamp } from "firebase-admin/firestore";
+import { accountScope } from "@/lib/accessPolicy";
+import { createHash, randomUUID } from "node:crypto";
+import type { Form, FormField } from "@/types/forms";
+import { canEditResponse, matchesAudience } from "@/lib/forms";
+import { Timestamp } from "firebase-admin/firestore";
 
 /**
  * Public form submission endpoint.
@@ -24,17 +28,15 @@ function clientKey(request: NextRequest, uid: string | null): string {
     return `anon:${ip}`;
 }
 
-function clientIp(request: NextRequest): string {
-    const ip = (request.headers.get("x-forwarded-for") ?? "").split(",")[0].trim();
-    // Truncated hex — rate-limit anonymity for anonymous submitters without storing a raw address.
-    return ip ? Buffer.from(ip).toString("hex").slice(0, 16) : "";
+function fail(status: number, error: string, code?: string) {
+    return NextResponse.json({ error, code }, { status });
 }
 
 export async function POST(request: NextRequest) {
     try {
         const body = await request.json().catch(() => null);
         const formId = body && typeof body.formId === "string" ? body.formId.trim() : "";
-        if (!formId || formId.length > 100) {
+        if (!/^[\w-]{1,80}$/.test(formId)) {
             return NextResponse.json({ error: "Invalid form." }, { status: 400 });
         }
 
@@ -49,108 +51,79 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        if (typeof body?.answers !== "object" || body === null || Array.isArray(body.answers)) {
+        if (typeof body?.answers !== "object" || !body.answers || Array.isArray(body.answers)) {
             return NextResponse.json({ error: "The answers payload is not valid." }, { status: 400 });
         }
 
+        if (!auth && request.headers.has("authorization")) return fail(401, "Please sign in again.");
+        const requestId = body.requestId ?? randomUUID();
+        const editId = body.editId ?? null;
+        if (typeof requestId !== "string" || !/^[\w-]{16,80}$/.test(requestId) ||
+            (editId !== null && (typeof editId !== "string" || !/^[\w-]{1,240}$/.test(editId)))) return fail(400, "Invalid response identifier.");
+        const serialized = JSON.stringify(body.answers);
+        if (Buffer.byteLength(serialized) > 512000) return fail(413, "Answers and attachments must total less than 500 KiB.");
+        const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+        const key = digest(JSON.stringify([formId, uid, requestId]));
+        const fingerprint = digest(serialized);
         const db = getAdminFirestore();
-        const formDoc = await db.collection("forms").doc(formId).get();
-        if (!formDoc.exists) {
-            return NextResponse.json({ error: "This form does not exist anymore." }, { status: 404 });
-        }
-        const fd = formDoc.data() as {
-            status?: string;
-            eventId?: string | null;
-            opensAt?: Date | null;
-            closesAt?: Date | null;
-            fields?: unknown;
-        };
-
-        // Availability is enforced HERE, not just in the UI. Stored values are
-        // Firestore Timestamps: they must go through toDateOrNull(), because
-        // `new Date(timestamp)` is Invalid Date and silently disables the window.
-        const opensAt = toDateOrNull(fd.opensAt);
-        const closesAt = toDateOrNull(fd.closesAt);
-        const availability = computeAvailability(
-            {
-                status: (fd.status ?? "draft") as "draft" | "published" | "closed",
-                opensAt: opensAt ? opensAt.toISOString() : null,
-                closesAt: closesAt ? closesAt.toISOString() : null,
+        const ref = db.collection("forms").doc(formId);
+        return await db.runTransaction(async batch => {
+            const fd = (await batch.get(ref)).data() as Form | undefined;
+            if (!fd) return fail(404, "This form no longer exists.");
+            const single = fd.kind === "attendance" || fd.allowMultiple === false || (fd.allowMultiple == null && !!uid);
+            if (!uid && (single || fd.restricted || editId)) return fail(401, "Sign in to submit this form.");
+            const responses = db.collection("form_submissions");
+            const submissionId = editId ?? (single ? `${formId}_${uid}` : key);
+            const submissionRef = responses.doc(submissionId);
+            const existing = (await batch.get(submissionRef)).data();
+            if (editId && !canEditResponse(fd, formId, uid, existing)) return fail(403, "You cannot edit this response.");
+            if (existing?.requestKey === key && existing.fingerprint === fingerprint) return NextResponse.json({ ok:true, submissionId });
+            if (existing && !editId) return fail(409, "You have already submitted this form.", "ALREADY_SUBMITTED");
+            const version = fd.version ?? 1;
+            if (body.version != null && body.version !== version) return fail(409, "The form changed. Refresh before submitting.");
+            const access = fd.restricted || (editId && !existing?.fieldSnapshot) ? (await batch.get(ref.collection("private").doc("access"))).data() : undefined;
+            if (fd.restricted && uid) {
+                const admin = (await batch.get(db.collection("admins").doc(uid))).data();
+                if (!matchesAudience(access, uid, accountScope(admin) === "admin" ? admin?.role : undefined)) return fail(403, "This form is restricted.");
             }
-        );
-        if (availability !== "open") {
-            return NextResponse.json({ error: AVAILABILITY_MESSAGE[availability] }, { status: 403 });
-        }
-
-        const becameFields = Array.isArray(fd.fields) ? fd.fields : [];
-
-        const fieldErrors = validateSubmission({ fields: becameFields as never }, body.answers);
-        if (Object.keys(fieldErrors).length > 0) {
-            return NextResponse.json({ error: "Some answers are not valid. Fix them and try again.", fieldErrors }, { status: 400 });
-        }
-
-        const answers = persistableAnswers(becameFields as never, body.answers);
-
-        // Denormalize the eventId from the parent form so submissions can be
-        // queried per event without joining forms.
-        const eventId = fd.eventId ?? null;
-
-        // Signed-in users submit exactly once per form (deterministic id).
-        const submissionId = uid ? `${formId}_${uid}` : `${formId}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-        const submissionRef = db.collection("form_submissions").doc(submissionId);
-        if (uid) {
-            const existing = await submissionRef.get();
-            if (existing.exists) {
-                return NextResponse.json({ error: "You have already submitted this form.", code: "ALREADY_SUBMITTED" }, { status: 409 });
+            const current = fd.restricted ? access?.fields : fd.fields;
+            const fields: FormField[] = editId ? existing?.fieldSnapshot ?? access?.legacyFields ?? current : current;
+            if (!Array.isArray(fields) || !fields.length) return fail(403, "Form unavailable.");
+            const fieldErrors = validateSubmission({ fields }, body.answers);
+            if (Object.keys(fieldErrors).length) return NextResponse.json({error:"Check the highlighted fields.",fieldErrors}, {status:400});
+            const answers = persistableAnswers(fields, body.answers);
+            for (const field of fields) {
+                if (field.type !== "student" || !answers[field.id]) continue;
+                if (!uid || !(await batch.get(db.collection("users").doc(String(answers[field.id])))).exists) return fail(400, "Select a valid student while signed in.");
             }
-        }
-
-        // Identity: real account data when signed in; anonymous stays anonymous.
-        let userName = "";
-        let userEmail = "";
-        if (uid) {
-            userEmail = auth?.email ?? "";
-            const userDoc = await db.collection("users").doc(uid).get();
-            const ud = userDoc.data() as { displayName?: string; email?: string; name?: string } | undefined;
-            userName = (ud?.displayName || ud?.name || "").slice(0, 100);
-            if (!userEmail && ud?.email) userEmail = ud.email;
-        }
-
-        const submission = {
-            formId,
-            eventId,
-            answers,
-            userName,
-            userEmail,
-            userId: uid,
-            submittedAt: Timestamp.now(),
-        };
-        const batch = db.batch();
-        if (uid) {
-            // create() makes the duplicate check atomic with the counter bump:
-            // two concurrent submissions cannot both increment submissionCount.
-            batch.create(submissionRef, submission);
-        } else {
-            batch.set(submissionRef, submission);
-        }
-        batch.update(db.collection("forms").doc(formId), {
-            submissionCount: FieldValue.increment(1),
+            if (single && !editId) {
+                const prior = await batch.get(responses.where("formId", "==", formId).where("userId", "==", uid).limit(1));
+                if (!prior.empty) return fail(409, "You have already submitted this form.", "ALREADY_SUBMITTED");
+            }
+            const profile = uid ? (await batch.get(db.collection("users").doc(uid))).data() : null;
+            // Re-evaluated after all reads, including on every Firestore retry.
+            const opensAt = toDateOrNull(fd.opensAt);
+            const closesAt = toDateOrNull(fd.closesAt);
+            if ((fd.opensAt && !opensAt) || (fd.closesAt && !closesAt)) return fail(403, "Invalid schedule.");
+            const state = computeAvailability({status:fd.status, opensAt:opensAt?.toISOString() ?? null, closesAt:closesAt?.toISOString() ?? null});
+            if (state !== "open") return fail(403, AVAILABILITY_MESSAGE[state]);
+            const count = fd.submissionCount ?? 0;
+            if (!editId && fd.submissionLimit != null && count >= fd.submissionLimit) return fail(409, "Submission limit reached.", "FULL");
+            const submission = {
+                formId, eventId: editId ? existing?.eventId ?? null : fd.eventId ?? null,
+                version: editId ? existing?.version ?? 1 : version, fieldSnapshot: fields,
+                answers, requestKey: key, fingerprint, userId: uid,
+                userName: String(profile?.displayName || profile?.name || "").slice(0, 100),
+                userEmail: auth?.email ?? profile?.email ?? "", reviewStatus: "pending",
+                submittedAt: existing?.submittedAt ?? Timestamp.now(), editedAt: editId ? Timestamp.now() : null,
+            };
+            if (editId) batch.set(submissionRef, submission);
+            else {
+                batch.create(submissionRef, submission);
+                batch.update(ref, { submissionCount: count + 1 });
+            }
+            return NextResponse.json({ ok:true, submissionId });
         });
-
-        try {
-            await batch.commit();
-        } catch (error: unknown) {
-            const code = (error as { code?: unknown })?.code;
-            if (code === 6 || code === "already-exists" || code === "ALREADY_EXISTS") {
-                return NextResponse.json(
-                    { error: "You have already submitted this form.", code: "ALREADY_SUBMITTED" },
-                    { status: 409 }
-                );
-            }
-            throw error;
-        }
-
-        return NextResponse.json({ ok: true, submissionId });
     } catch (error) {
         console.error("Form submit error:", error);
         return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });

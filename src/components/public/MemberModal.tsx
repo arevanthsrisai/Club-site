@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import Modal from "@/components/ui/Modal";
 import { AdminProfile } from "@/types";
 import { ClubRole, roleLabel } from "@/lib/roles";
 import { formatDisplayDate } from "@/lib/birthdays";
@@ -49,53 +50,27 @@ interface MemberModalProps {
  * design; do not fork it per-page.
  */
 export default function MemberModal({ member, roles, onClose, publicView = false, exCore = null }: MemberModalProps) {
-    const closeButtonRef = useRef<HTMLButtonElement>(null);
-    // Focus is moved into the dialog on open and returned to the opener on close.
-    const restoreRef = useRef<HTMLElement | null>(null);
-
-    useEffect(() => {
-        restoreRef.current = document.activeElement as HTMLElement | null;
-        closeButtonRef.current?.focus();
-        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-        document.addEventListener("keydown", onKey);
-        return () => {
-            document.removeEventListener("keydown", onKey);
-            restoreRef.current?.focus?.();
-        };
-    }, [onClose]);
-
     const socials: Array<{ label: string; href: string; icon: ReactNode; cls: string }> = [];
     const li = safeHttpUrl(member.socials?.linkedin);
-    if (li) socials.push({ label: "LinkedIn", href: li, icon: <Linkedin size={16} />, cls: "bg-[#0077b5]/20 text-[#0077b5] hover:bg-[#0077b5]/30" });
+    if (li) socials.push({ label: "LinkedIn", href: li, icon: <Linkedin size={16} />, cls: "bg-[#0077b5]/20 text-sky-300 hover:bg-[#0077b5]/30" });
     const gh = safeHttpUrl(member.socials?.github);
     if (gh) socials.push({ label: "GitHub", href: gh, icon: <Github size={16} />, cls: "bg-white/10 text-white hover:bg-white/20" });
     const ig = safeHttpUrl(member.socials?.instagram);
-    if (ig) socials.push({ label: "Instagram", href: ig, icon: <Instagram size={16} />, cls: "bg-pink-500/20 text-pink-500 hover:bg-pink-500/30" });
+    if (ig) socials.push({ label: "Instagram", href: ig, icon: <Instagram size={16} />, cls: "bg-pink-500/20 text-pink-300 hover:bg-pink-500/30" });
 
     return (
-        <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
-            onClick={onClose}
-            role="presentation"
-        >
-            <div
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="member-modal-name"
-                className="bg-[#111] border border-white/10 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl relative"
-                onClick={e => e.stopPropagation()}
-            >
+        <Modal labelledBy="member-modal-name" onDismiss={onClose}>
+            <div className="relative w-full max-w-2xl rounded-2xl border border-white/10 bg-[#10131e] shadow-2xl">
                 <button
-                    ref={closeButtonRef}
                     type="button"
                     onClick={onClose}
                     aria-label={`Close details for ${member.displayName || member.email}`}
-                    className="absolute top-4 right-4 text-gray-400 hover:text-white bg-black/50 p-2 rounded-full transition-colors z-10 focus-visible:ring-2 focus-visible:ring-blue-400"
+                    className="absolute top-4 right-4 text-gray-400 hover:text-white bg-black/75 p-3 rounded-full transition-colors z-10 focus-visible:ring-2 focus-visible:ring-blue-400"
                 >
                     <X size={18} aria-hidden="true" />
                 </button>
 
-                <div className="grid md:grid-cols-[250px_1fr]">
+                <div className="grid md:grid-cols-[250px_minmax(0,1fr)]">
                     {/* Sidebar / Photo */}
                     <div className="bg-gradient-to-b from-[#000080]/20 to-black p-8 flex flex-col items-center justify-center text-center border-b md:border-b-0 md:border-r border-white/10">
                         <div className="w-36 h-36 md:w-40 md:h-40 rounded-full p-1 bg-[#000080] mb-6 shadow-[0_0_30px_rgba(0,0,128,0.4)] relative">
@@ -243,6 +218,6 @@ export default function MemberModal({ member, roles, onClose, publicView = false
                     )}
                 </div>
             </div>
-        </div>
+        </Modal>
     );
 }

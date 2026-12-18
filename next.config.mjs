@@ -14,7 +14,11 @@ const nextConfig = {
     poweredByHeader: false,
     // Stop next dev from writing AGENTS.md into the repo.
     agentRules: false,
+    skipProxyUrlNormalize: true,
+    experimental: { agentUpgrade: false },
     images: {
+        formats: ['image/avif', 'image/webp'],
+        maximumRedirects: 0,
         remotePatterns: [
             {
                 protocol: 'https',

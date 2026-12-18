@@ -4,7 +4,7 @@
  * the public renderer, the API routes and the export generators.
  */
 import { FORM_FIELDS } from "../types/forms.ts";
-import type { Form, FormAnswerValue, FormField, FormFieldType, FormStatus } from "../types/forms.ts";
+import type { Form, FormAnswerValue, FormField, FormFieldType, FormStatus, FormSettings } from "../types/forms.ts";
 
 /** Field/user-text limits. The UI, builder and API all validate against these. */
 export const FORM_LIMITS = {
@@ -31,6 +31,11 @@ export const FORM_FIELD_META: Record<FormFieldType, { label: string; needsOption
     singleChoice: { label: "Single choice", needsOptions: true, needsMinMax: false, hasDefault: true },
     multiChoice: { label: "Multiple choice", needsOptions: true, needsMinMax: false, hasDefault: true },
     dropdown: { label: "Dropdown", needsOptions: true, needsMinMax: false, hasDefault: true },
+    time: { label: "Time", needsOptions: false, needsMinMax: false, hasDefault: false },
+    terms: { label: "Terms agreement", needsOptions: false, needsMinMax: false, hasDefault: false },
+    student: { label: "Student search", needsOptions: false, needsMinMax: false, hasDefault: false },
+    file: { label: "File upload", needsOptions: false, needsMinMax: false, hasDefault: false },
+    section: { label: "Section heading", needsOptions: false, needsMinMax: false, hasDefault: false },
     checkbox: { label: "Checkbox / consent", needsOptions: false, needsMinMax: false, hasDefault: true },
 };
 
@@ -92,11 +97,14 @@ function normalizeField(raw: unknown, index: number): { field: FormField } | { e
     if (label.length < FORM_LIMITS.fieldLabel.min) return { error: `Field ${index + 1}: add a label.` };
     if (label.length > FORM_LIMITS.fieldLabel.max) return { error: `Field ${index + 1}: labels are limited to ${FORM_LIMITS.fieldLabel.max} characters.` };
 
+    if (r.id != null && (typeof r.id !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(r.id) || r.id in Object.prototype || /^(?:__|removed_)/.test(r.id))) {
+        return { error: `Invalid field identifier for ${label}.` };
+    }
     const field: FormField = {
         id: typeof r.id === "string" && r.id.length > 0 && r.id.length <= 64 ? r.id : newFieldId(),
         type: r.type,
         label,
-        required: r.required === true,
+        required: r.type !== "section" && r.required === true,
         helpText: cleanText(r.helpText, FORM_LIMITS.helpText.max),
         placeholder: cleanText(r.placeholder, FORM_LIMITS.placeholder.max),
     };
@@ -161,6 +169,15 @@ function normalizeField(raw: unknown, index: number): { field: FormField } | { e
         }
     }
 
+    if (!field.helpText) delete field.helpText;
+    if (!field.placeholder) delete field.placeholder;
+    if (r.condition != null) {
+        const c = r.condition as Record<string, unknown>;
+        if (typeof c.fieldId !== "string" || typeof c.equals !== "string" || !c.equals.trim() || c.equals.length > 500) {
+            return { error: `Complete the condition on ${label}.` };
+        }
+        field.condition = { fieldId: c.fieldId, equals: c.equals.trim() };
+    }
     return { field };
 }
 
@@ -184,8 +201,19 @@ export function normalizeFormPayload(
 
     const status: FormStatus = isFormStatus(p.status) ? p.status : "draft";
 
-    const eventId = typeof p.eventId === "string" ? p.eventId.trim() : "";
-    if (eventId.length === 0) return { ok: false, error: "The form must belong to an event. Select an event." };
+    if (p.eventId != null && (typeof p.eventId !== "string" || !/^[\w-]{0,100}$/.test(p.eventId))) return { ok: false, error: "Invalid event." };
+    const eventId = typeof p.eventId === "string" && p.eventId ? p.eventId : null;
+    const kind = p.kind === "attendance" ? "attendance" : "standard";
+    const submissionLimit = p.submissionLimit ?? null;
+    if (submissionLimit !== null && (typeof submissionLimit !== "number" || !Number.isSafeInteger(submissionLimit) || submissionLimit < 1)) {
+        return { ok: false, error: "Set a positive whole-number submission limit or leave it blank." };
+    }
+    const allowedUsers = p.allowedUsers ?? [];
+    const allowedRoles = p.allowedRoles ?? [];
+    const validList = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 200 && v.every(x => typeof x === "string" && /^[\w-]{1,128}$/.test(x));
+    if (!validList(allowedUsers) || !validList(allowedRoles)) return { ok: false, error: "Use up to 200 valid account or role IDs per list." };
+    const confirmationMessage = cleanText(p.confirmationMessage, 500) ?? "";
+    if (p.confirmationMessage && !confirmationMessage) return { ok: false, error: "Use a confirmation message up to 500 characters." };
 
     const opensAt = p.opensAt === undefined || p.opensAt === null || p.opensAt === "" ? null : parseInstant(p.opensAt);
     if (p.opensAt != null && p.opensAt !== "" && opensAt === null) return { ok: false, error: "The opening date/time is not a valid date." };
@@ -202,22 +230,32 @@ export function normalizeFormPayload(
         const res = normalizeField(p.fields[i], i);
         if ("error" in res) return { ok: false, error: res.error };
         if (seenIds.has(res.field.id)) return { ok: false, error: `Field "${res.field.label}": duplicate field id.` };
+        const c = res.field.condition;
+        if (c) {
+            const source = fields.find(f => f.id === c.fieldId);
+            if (!source || ["section", "file"].includes(source.type) || (source.options && !source.options.includes(c.equals)) ||
+                (["checkbox", "terms"].includes(source.type) && !["true", "false"].includes(c.equals))) {
+                return { ok: false, error: `Check the condition for ${res.field.label}. Choose an earlier question and a valid value.` };
+            }
+        }
         seenIds.add(res.field.id);
         fields.push(res.field);
     }
 
-    if (status === "published" && fields.length === 0) {
+    if (status === "published" && !fields.some(f => f.type !== "section")) {
         return { ok: false, error: "Add at least one field before publishing the form." };
     }
 
     return {
         ok: true,
-        value: { eventId, title, description, status, opensAt, closesAt, fields },
+        value: { eventId, title, description, status, opensAt, closesAt, fields, kind, submissionLimit,
+            allowMultiple: kind !== "attendance" && p.allowMultiple === true, allowEditing: p.allowEditing === true,
+            confirmationMessage, allowedUsers: [...new Set(allowedUsers)], allowedRoles: [...new Set(allowedRoles)] },
     };
 }
 
-export interface NormalizedFormInput {
-    eventId: string;
+export interface NormalizedFormInput extends FormSettings {
+    eventId: string | null;
     title: string;
     description: string;
     status: FormStatus;
@@ -280,7 +318,7 @@ export function toDateOrNull(value: unknown): Date | null {
 }
 
 export function computeAvailability(form: Pick<Form, "status" | "opensAt" | "closesAt">, now: Date = new Date()): AvailabilityReason {
-    if (form.status === "draft") return "draft";
+    if (form.status !== "published" && form.status !== "closed") return "draft";
     if (form.status === "closed") return "closed-status";
     if (form.opensAt && new Date(form.opensAt) > now) return "not-yet-open";
     if (form.closesAt && new Date(form.closesAt) <= now) return "deadline-passed";
@@ -309,11 +347,11 @@ export function validateSubmission(
     const errors: SubmissionErrors = {};
     const given = (typeof answers === "object" && answers !== null && answers !== undefined) ? answers as Record<string, unknown> : {};
 
-    for (const field of form.fields) {
+    for (const field of visibleFields(form.fields, given)) {
         const raw = given[field.id];
         const missing = raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "") || (Array.isArray(raw) && raw.length === 0);
 
-        if (field.type === "checkbox") {
+        if (field.type === "checkbox" || field.type === "terms") {
             if (typeof raw === "boolean") {
                 if (field.required && raw !== true) errors[field.id] = "This box must be checked.";
             } else if (missing) {
@@ -357,6 +395,15 @@ export function validateSubmission(
                 if (Math.abs(n) > Number.MAX_SAFE_INTEGER) errors[field.id] = "Number is too large.";
                 break;
             }
+            case "time":
+                if (typeof raw !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(raw)) errors[field.id] = "Enter a time in HH:MM format.";
+                break;
+            case "student":
+                if (typeof raw !== "string" || !/^[\w-]{1,128}$/.test(raw)) errors[field.id] = "Select a student.";
+                break;
+            case "file":
+                if (!parseAttachment(raw)) errors[field.id] = "Choose a PDF or PNG up to 128 KiB.";
+                break;
             case "date": {
                 if (typeof raw !== "string" || !isValidISODate(raw)) errors[field.id] = "Enter a valid date.";
                 break;
@@ -367,7 +414,7 @@ export function validateSubmission(
                 break;
             }
             case "multiChoice": {
-                if (!Array.isArray(raw) || !raw.every(x => typeof x === "string")) {
+                if (!Array.isArray(raw) || new Set(raw).size !== raw.length || !raw.every(x => typeof x === "string")) {
                     errors[field.id] = "Choose from the listed options.";
                     break;
                 }
@@ -382,10 +429,10 @@ export function validateSubmission(
 /** Coerce validated answers into a JSON-safe persisted shape (numbers stay numbers, etc.). */
 export function persistableAnswers(fieldList: FormField[], given: Record<string, unknown>): Record<string, FormAnswerValue> {
     const out: Record<string, FormAnswerValue> = {};
-    for (const field of fieldList) {
+    for (const field of visibleFields(fieldList, given)) {
         const raw = given[field.id];
-        if (raw === undefined || raw === null || raw === "") continue;
-        if (field.type === "checkbox") {
+        if (raw == null || (typeof raw === "string" && !raw.trim()) || field.type === "section") continue;
+        if (field.type === "checkbox" || field.type === "terms") {
             if (typeof raw === "boolean") out[field.id] = raw;
             continue;
         }
@@ -420,6 +467,7 @@ export function resolveFieldLabel(form: Pick<Form, "fields">, fieldId: string): 
 /** Human-readable string for an answer (display in admin views and export builders). */
 export function formatAnswerValue(field: FormField | undefined, value: FormAnswerValue | undefined): string {
     if (value === undefined || value === null) return "";
+    if (field?.type === "file") return parseAttachment(value)?.name ?? "Attachment";
     if (Array.isArray(value)) return value.join(", ");
     if (typeof value === "boolean") return value ? "Yes" : "No";
     if (field?.type === "date" && typeof value === "string") {
@@ -452,7 +500,7 @@ export function buildExportColumns(form: Pick<Form, "fields">): ExportColumn[] {
         { key: "__name", header: "Name" },
         { key: "__email", header: "Email" },
     ];
-    for (const f of form.fields) cols.push({ key: f.id, header: f.label });
+    for (const f of form.fields) if (f.type !== "section") cols.push({ key: f.id, header: f.label });
     return cols;
 }
 
@@ -512,4 +560,37 @@ export function estimateAnswerColumns(form: Pick<Form, "fields">, submissions: E
 export function slugifyFormTitle(title: string): string {
     const slug = title.toLowerCase().normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/[\s_-]+/g, "-").replace(/^-+|-+$/g, "");
     return (slug || "form").slice(0, 60);
+}
+
+export function matchesAudience(access: Partial<FormSettings> | undefined, uid: string, role?: string) {
+    return access?.allowedUsers?.includes(uid) === true || (!!role && access?.allowedRoles?.includes(role) === true);
+}
+
+export function canEditResponse(form: Pick<Form, "allowEditing">, formId: string, uid: string | null, response?: {formId?: string;userId?: string | null}) {
+    return !!uid && form.allowEditing === true && response?.userId === uid && response.formId === formId;
+}
+
+export function visibleFields(fields: FormField[], answers: Record<string, unknown>) {
+    const active = new Set<string>();
+    return fields.filter(f => {
+        const c = f.condition;
+        if (c) {
+            const v = answers[c.fieldId];
+            if (!active.has(c.fieldId) || v == null || !(Array.isArray(v) ? v.includes(c.equals) : String(v).trim() === c.equals)) return false;
+        }
+        active.add(f.id);
+        return true;
+    });
+}
+
+// Keep small uploads private with the response. Never render untrusted files inline.
+export function parseAttachment(value: unknown): { name: string; base64: string } | null {
+    if (typeof value !== "string" || value.length > 175000) return null;
+    try {
+        const { name, base64 } = JSON.parse(value);
+        if (typeof name !== "string" || !/^[\w .()-]{1,100}\.(pdf|png)$/i.test(name) || typeof base64 !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return null;
+        const raw = atob(base64);
+        if (raw.length > 131072 || !raw.startsWith(/\.pdf$/i.test(name) ? "%PDF-" : "\x89PNG\r\n\x1a\n")) return null;
+        return { name, base64 };
+    } catch { return null; }
 }

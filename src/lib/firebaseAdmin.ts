@@ -1,16 +1,16 @@
-import { initializeApp, getApps, cert, App } from 'firebase-admin/app';
+import { initializeApp, getApps, cert, type App } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 
 /**
  * Server-side Firebase Admin SDK initialization.
- * 
+ *
  * Uses a service account key stored as a base64-encoded JSON string
  * in the FIREBASE_ADMIN_KEY environment variable.
- * 
+ *
  * Fallback: If FIREBASE_ADMIN_KEY is not set, initializes with
  * project ID only (works on GCP-hosted environments with default credentials).
- * 
+ *
  * Database ID: Uses FIRESTORE_DATABASE_ID env var. Required — no silent fallback to (default).
  */
 
@@ -33,10 +33,11 @@ function getAdminApp(): App {
                 Buffer.from(encodedKey, 'base64').toString('utf-8')
             );
             adminApp = initializeApp({
-                credential: cert(serviceAccount),                projectId: serviceAccount.project_id,
+                credential: cert(serviceAccount),
+                projectId: serviceAccount.project_id,
             });
-        } catch (error) {
-            console.error('Failed to parse FIREBASE_ADMIN_KEY:', error);
+        } catch {
+            console.error('Firebase Admin credentials could not be loaded.');
             throw new Error('Invalid FIREBASE_ADMIN_KEY environment variable');
         }
     } else {

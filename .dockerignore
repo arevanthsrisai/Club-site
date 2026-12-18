@@ -79,3 +79,12 @@ deploy/
 
 # Cors config
 cors.json
+.git
+.github
+.env*
+**/.env*
+**/*.pem
+**/*.key
+**/*service-account*.json
+**/*firebase-adminsdk*.json
+**/*debug.log

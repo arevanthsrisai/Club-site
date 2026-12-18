@@ -1,5 +1,5 @@
 import { db } from "@/lib/firebase";
-import { collection, doc, getDocs, query, where, getDoc } from "firebase/firestore";
+import { collection, getDocs, query, where } from "firebase/firestore";
 import { getAuthHeaders } from "@/lib/authHeaders";
 import { EventRegistration, Feedback } from "@/types";
 
@@ -37,13 +37,8 @@ export async function getEventRegistrations(eventId: string): Promise<EventRegis
 }
 
 export async function checkRegistrationStatus(eventId: string, userId: string): Promise<EventRegistration | null> {
-    // 1. Leader / individual registration
-    const docSnap = await getDoc(doc(db, "registrations", `${eventId}_${userId}`));
-    if (docSnap.exists()) {
-        return docSnap.data() as EventRegistration;
-    }
-
-    // 2. Member of someone else's team
+    // Every registration includes its leader in participantIds. One scoped
+    // query covers both cases without probing another registration's existence.
     const q = query(
         collection(db, "registrations"),
         where("eventId", "==", eventId),

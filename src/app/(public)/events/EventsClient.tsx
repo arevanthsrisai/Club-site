@@ -1,59 +1,55 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react"; // useMemo for search filtering
+import { useState, useEffect, useCallback, useMemo } from "react";
+import Link from "next/link";
+import dynamic from "next/dynamic";
+import Modal from "@/components/ui/Modal";
 import Image from "next/image";
 import { Calendar, Clock, MapPin, ExternalLink, X, Check, AlertCircle, Loader2, MessageSquare, CheckCircle, Star, Users, Search, Trash2 } from "lucide-react";
 import { Event } from "@/types";
 import { useAuth } from "@/lib/auth";
 import { useRouter } from "next/navigation";
 import { subscribeToEvents, registerForEvent, checkRegistrationStatus, getUserProfile, unregisterFromEvent } from "@/lib/api";
-import { isRegistrationWindowOpen } from "@/lib/dateUtils";
-import Markdown from "@/components/ui/Markdown";
+import EventActions from '@/components/public/EventActions';
+import { effectiveEvent } from '@/services/events';
 import { useToast } from "@/components/ui/Toast";
-import Link from "next/link";
+
+const Markdown = dynamic(() => import("@/components/ui/Markdown"));
+const CheckInModal = dynamic(() => import("@/components/public/CheckInModal"));
+const FeedbackModal = dynamic(() => import("@/components/public/FeedbackModal"));
+const TeamRegistrationModal = dynamic(() => import("@/components/public/TeamRegistrationModal"));
 
 export default function EventsClient({ events: initialEvents }: { events: Event[] }) {
     const { user } = useAuth();
     const router = useRouter();
     const toast = useToast();
 
-    const [events, setEvents] = useState<Event[]>(initialEvents);
+    const [source, setEvents] = useState<Event[]>(initialEvents);
+    const [events, setVisible] = useState<Event[]>(initialEvents);
+    const [sort,setSort] = useState('featured');
+    useEffect(() => {
+        const tick = () => setVisible(source.map(effectiveEvent));
+        tick();
+        const timer = window.setInterval(tick,30000);
+        return () => window.clearInterval(timer);
+    },[source]);
+    useEffect(() => {
+        const id = new URLSearchParams(window.location.search).get('event');
+        if (!id) return;
+        const match = source.find(e => e.id === id);
+        if (match) { setSelectedEvent(effectiveEvent(match)); window.history.replaceState(null,'','/events'); }
+    },[source]);
     const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
-    const [filter, setFilter] = useState<"all" | "upcoming" | "past">("all");
+    const [filter, setFilter] = useState<"all" | "upcoming" | "ongoing" | "past">("all");
     const [query, setQuery] = useState("");
 
     // Real-time Subscription
     useEffect(() => {
         const unsubscribe = subscribeToEvents((updatedEvents) => {
             setEvents(updatedEvents);
-        });            return () => unsubscribe();
-    }, []);
-
-    // Dialog keyboard support: Escape closes from anywhere (the overlay div's own
-    // onKeyDown only fires when focus is inside it), focus moves to the close
-    // button when the dialog opens, and the trigger regains focus on close.
-    const lastTrigger = useRef<HTMLElement | null>(null);
-    useEffect(() => {
-        if (!selectedEvent) return;
-        const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === "Escape") {
-                e.preventDefault();
-                setSelectedEvent(null);
-            }
-        };
-        // Store the trigger so focus can return to it after close.
-        lastTrigger.current = document.activeElement as HTMLElement;
-        // Focus the dialog's close button for keyboard users.
-        requestAnimationFrame(() => {
-            const closeBtn = document.querySelector<HTMLButtonElement>("[aria-label='Close event details']");
-            closeBtn?.focus();
         });
-        document.addEventListener("keydown", onKeyDown);
-        return () => {
-            document.removeEventListener("keydown", onKeyDown);
-            lastTrigger.current?.focus();
-        };
-    }, [selectedEvent]);
+        return () => unsubscribe();
+    }, []);
 
     // Registration State
     const [registering, setRegistering] = useState(false);
@@ -73,19 +69,19 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
         const STATUS_ORDER = { ongoing: 0, upcoming: 1, past: 2 };
         const time = (date: string) => Date.parse(date) || Infinity;
         return events
-        // Treat 'ongoing' as 'upcoming' so live events stay visible
+
         .filter((event) => {
             if (filter === "all") return true;
-            if (filter === "upcoming") return event.status === "upcoming" || event.status === "ongoing";
+
             return event.status === filter;
         })
         .filter((event) => !q
             || event.title.toLowerCase().includes(q)
             || (event.description || "").toLowerCase().includes(q)
             || (event.venue || "").toLowerCase().includes(q))
-        .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]
+        .sort((a, b) => sort === 'title' ? a.title.localeCompare(b.title) : sort === 'earliest' ? time(a.date)-time(b.date) : sort === 'latest' ? time(b.date)-time(a.date) : STATUS_ORDER[a.status] - STATUS_ORDER[b.status]
             || (a.status === "past" ? time(b.date) - time(a.date) : time(a.date) - time(b.date)));
-    }, [events, filter, q]);
+    }, [events, filter, q, sort]);
 
     // Initial check when selecting an event
 
@@ -109,13 +105,14 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
         setSelectedEvent((current) => {
             if (!current) return current;
             const updated = events.find(e => e.id === current.id);
+            if (!updated) return null;
             return updated && JSON.stringify(updated) !== JSON.stringify(current) ? updated : current;
         });
     }, [events]);
 
     // Initial check when selecting an event
     useEffect(() => {
-        if (selectedEvent && user && (selectedEvent.status === "upcoming" || selectedEvent.status === "ongoing")) {
+        if (selectedEvent && user) {
             checkStatus();
         } else {
             setRegistration(null);
@@ -258,8 +255,8 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
         // Starting an event does not open attendance; an admin starts it separately from the Forms page.
         const isAttendanceActive = selectedEvent.attendanceStatus === 'active';
 
-        if (isAttendanceActive && registration) {
-            if (isAttended) {
+        if (isAttendanceActive && registration && registration.approvalStatus !== 'pending') {
+            if (isAttended && user && registration.attendanceSession?.[user.uid] === selectedEvent.attendanceSessionId) {
                 return (
                     <button disabled className="px-8 py-3 bg-green-500/20 text-green-400 border border-green-500/30 rounded-xl font-bold flex items-center justify-center gap-2 cursor-default">
                         <Check size={20} /> Checked In
@@ -270,7 +267,7 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                 return (
                     <button
                         onClick={() => setShowCheckIn(true)}
-                        className="px-8 py-3 bg-purple-600 hover:bg-purple-500 text-white rounded-xl font-bold shadow-lg shadow-purple-500/20 transition-all flex items-center justify-center gap-2 animate-pulse"
+                        className="px-8 py-3 bg-purple-600 hover:bg-purple-500 text-white rounded-xl font-bold shadow-lg shadow-purple-500/20 transition-all flex items-center justify-center gap-2"
                     >
                         <CheckCircle size={20} /> Check In Now
                     </button>
@@ -280,6 +277,7 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
 
         // 3. Registration Phase (Already Registered)
         if (registration) {
+            const label = registration.status === 'waitlisted' ? 'Waitlisted' : registration.approvalStatus === 'pending' ? 'Awaiting organizer approval' : isAttended ? 'Checked in' : 'Registration confirmed';
             if (registration.status === 'forming') {
                 return (
                     <div className="flex flex-col gap-2 items-center w-full sm:w-auto">
@@ -307,7 +305,7 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                             <Users size={20} /> View Team
                         </button>
                         <span className="text-xs text-green-400 font-medium flex items-center gap-1">
-                            <Check size={12} /> Registration Confirmed
+                            <Check size={12} /> {label}
                         </span>
                     </div>
                 );
@@ -317,14 +315,14 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
             return (
                 <div className="flex flex-col gap-2 items-center w-full sm:w-auto">
                     <button
-                        onClick={() => setConfirmUnregister(true)}
-                        disabled={unregistering}
+                        onClick={() => { setRegistrationError(""); setConfirmUnregister(true); }}
+                        disabled={unregistering || selectedEvent.registrationStatus !== "open" || !!isAttended}
                         className="px-8 py-3 bg-red-500/10 text-red-400 border border-red-500/20 rounded-xl font-bold flex items-center justify-center gap-2 hover:bg-red-500/20 transition-colors"
                     >
                         <Trash2 size={20} /> Unregister
                     </button>
                     <span className="text-xs text-green-400 font-medium flex items-center gap-1">
-                        <Check size={12} /> Registration Confirmed
+                        <Check size={12} /> {label}
                     </span>
                 </div>
             );
@@ -340,7 +338,7 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                         disabled={registering}
                         className="px-8 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-xl font-bold shadow-lg shadow-blue-500/20 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
                     >
-                        {registering ? <Loader2 className="animate-spin" size={20} /> : "Register Now"}
+                        {registering ? <Loader2 className="animate-spin" size={20} /> : user ? "Register Now" : "Sign in to register"}
                     </button>
                     {registrationError && (
                         <p className="text-red-400 text-sm flex items-center gap-2">
@@ -384,8 +382,7 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
         <div className="min-h-screen pt-32 md:pt-36 pb-12 px-4">
             {/* Header */}
             <div className="text-center mb-8 relative">
-                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[200px] h-[200px] bg-blue-500/20 rounded-full blur-[100px] pointer-events-none" />
-                <h1 className="text-4xl md:text-6xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-purple-600 mb-4 relative z-10">
+                <h1 className="public-title mb-4">
                     Events & Workshops
                 </h1>
                 <p className="text-gray-400 max-w-2xl mx-auto text-lg relative z-10">
@@ -395,13 +392,17 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
 
             {/* Filters */}
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-8 max-w-3xl mx-auto">
-                <div className="flex justify-center gap-4">
-                    {(["all", "upcoming", "past"] as const).map((f) => (
+                <select aria-label="Sort events" className="min-h-11 rounded-xl bg-zinc-900 px-3" value={sort} onChange={e => setSort(e.target.value)}>
+                    <option value="featured">Live first</option><option value="earliest">Earliest</option><option value="latest">Latest</option><option value="title">Title A–Z</option>
+                </select>
+                <div role="group" aria-label="Filter events" className="flex flex-wrap justify-center gap-2">
+                    {(["all", "upcoming", "ongoing", "past"] as const).map((f) => (
                         <button
                             key={f}
+                            aria-pressed={filter === f}
                             onClick={() => setFilter(f)}
                             className={`
-                                px-6 py-2 rounded-full font-medium transition-all capitalize
+                                min-h-11 px-4 py-2 rounded-full text-sm font-medium transition-colors capitalize
                                 ${filter === f
                                     ? "bg-blue-600 text-white shadow-[0_0_20px_rgba(37,99,235,0.3)]"
                                     : "bg-white/5 text-gray-400 hover:bg-white/10 hover:text-white"
@@ -420,13 +421,13 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                         onChange={(e) => setQuery(e.target.value)}
                         placeholder="Search events…"
                         aria-label="Search events"
-                        className="w-full bg-white/5 border border-white/10 rounded-full pl-10 pr-9 py-2.5 text-sm text-white placeholder:text-gray-500 focus:outline-none focus:border-blue-500/60 focus:ring-1 focus:ring-blue-500/50 transition-all"
+                        className="w-full bg-white/5 border border-white/10 rounded-full pl-10 pr-9 py-2.5 text-sm text-white placeholder:text-gray-400 focus:outline-none focus:border-blue-500/60 focus:ring-1 focus:ring-blue-500/50 transition-all"
                     />
                     {query && (
                         <button
                             onClick={() => setQuery("")}
                             aria-label="Clear search"
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-gray-500 hover:text-white hover:bg-white/10 transition-colors"
+                            className="absolute right-1 top-1/2 -translate-y-1/2 p-2 rounded-full text-gray-500 hover:text-white hover:bg-white/10 transition-colors"
                         >
                             <X size={14} />
                         </button>
@@ -445,9 +446,10 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                     <button
                         type="button"
                         key={event.id}
-                        onClick={() => setSelectedEvent(event)}
+                        aria-haspopup="dialog"
+                        onClick={() => { setRegistrationError(""); setSelectedEvent(event); }}
                         aria-label={`View details of ${event.title}`}
-                        className="group text-left bg-white/5 border border-white/10 rounded-2xl overflow-hidden hover:border-blue-500/50 transition-all duration-300 hover:transform hover:-translate-y-2 hover:shadow-[0_0_30px_rgba(37,99,235,0.1)] cursor-pointer flex flex-col h-full focus-visible:ring-2 focus-visible:ring-blue-400"
+                        className="group text-left bg-white/5 border border-white/10 rounded-2xl overflow-hidden hover:border-blue-500/50 transition-colors hover:bg-white/10 cursor-pointer flex flex-col h-full focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                         {/* Image */}
                         <div className="relative h-48 w-full overflow-hidden">
@@ -455,7 +457,7 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                                 src={event.image || "/images/event-placeholder.jpg"}
                                 alt={event.title}
                                 fill
-                                sizes="(max-width: 767px) calc(100vw - 32px), (max-width: 1023px) calc((100vw - 64px) / 2), calc((100vw - 96px) / 3)"
+                                sizes="(max-width: 767px) calc(100vw - 32px), (max-width: 1023px) calc((100vw - 64px) / 2), (max-width: 1312px) calc((100vw - 96px) / 3), 406px"
                                 className="object-cover transition-transform duration-500 group-hover:scale-110"
                             />
                             <div className="absolute inset-0 bg-gradient-to-t from-black/80 to-transparent" />
@@ -467,7 +469,7 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                                         {event.date}
                                     </span>
                                     <span className={`px-2 py-0.5 rounded-full text-xs font-bold border ${
-                                        event.status === 'ongoing' ? 'bg-red-500/20 text-red-400 border-red-500/30 animate-pulse' :
+                                        event.status === 'ongoing' ? 'bg-red-500/20 text-red-400 border-red-500/30' :
                                         event.status === 'upcoming' ? 'bg-green-500/20 text-green-400 border-green-500/30' :
                                         'bg-gray-500/20 text-gray-400 border-gray-500/30'
                                     }`}>
@@ -483,7 +485,7 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                                 {event.description}
                             </p>
                             <span className="text-blue-400 text-sm font-medium flex items-center gap-2 group-hover:translate-x-2 transition-transform">
-                                View Details <ExternalLink size={16} />
+                                Registration {event.registrationStatus} · Details <ExternalLink size={16} />
                             </span>
                         </div>
                     </button>
@@ -504,26 +506,19 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
 
             {/* Modal */}
             {selectedEvent && (
-                <div
-                    className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
-                    role="dialog"
-                    aria-modal="true"
-                    aria-labelledby="event-modal-title"
-                    onClick={(e) => { if (e.target === e.currentTarget) setSelectedEvent(null); }}
-                    onKeyDown={(e) => { if (e.key === "Escape") setSelectedEvent(null); }}
-                >
+                <Modal labelledBy="event-modal-title" onDismiss={() => setSelectedEvent(null)}>
                     <div className="bg-[#0a0a0a] border border-white/10 rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto relative shadow-2xl animate-in zoom-in-95 duration-200">
                         {/* Close Button */}
                         <button
                             onClick={() => setSelectedEvent(null)}
                             aria-label="Close event details"
-                            className="absolute top-4 right-4 p-2 bg-white/5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition-colors z-10 focus-visible:ring-2 focus-visible:ring-blue-400"
+                            className="absolute top-3 right-3 p-3 bg-black/80 rounded-full hover:bg-black text-white hover:text-white transition-colors z-10 focus-visible:ring-2 focus-visible:ring-blue-400"
                         >
                             <X size={20} />
                         </button>
 
                         {/* Modal Image */}
-                        <div className="relative h-64 w-full">
+                        <div className="relative flex min-h-56 w-full items-end pt-16 sm:min-h-64">
                             <Image
                                 src={selectedEvent.image || "/images/event-placeholder.jpg"}
                                 alt={selectedEvent.title}
@@ -531,20 +526,20 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                                 sizes="min(calc(100vw - 32px), 768px)"
                                 className="object-cover"
                             />
-                            <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] via-transparent to-transparent" />
+                            <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] via-black/75 to-black/25" />
 
-                            <div className="absolute bottom-0 left-0 p-8 w-full">
-                                <h2 id="event-modal-title" className="text-3xl font-bold text-white mb-2">{selectedEvent.title}</h2>
-                                <div className="flex flex-wrap gap-4 text-gray-300">
-                                    <span className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-full text-sm backdrop-blur-md">
+                            <div className="relative w-full p-5 sm:p-8">
+                                <h2 id="event-modal-title" className="text-2xl sm:text-3xl font-bold text-white mb-2">{selectedEvent.title}</h2>
+                                <div className="flex flex-wrap gap-2 text-gray-200">
+                                    <span className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-full text-sm">
                                         <Calendar size={16} className="text-blue-400" />
                                         {selectedEvent.date || 'Date TBD'}
                                     </span>
-                                    <span className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-full text-sm backdrop-blur-md">
+                                    <span className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-full text-sm">
                                         <Clock size={16} className="text-purple-400" />
                                         {selectedEvent.time || 'Time TBD'}
                                     </span>
-                                    <span className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-full text-sm backdrop-blur-md">
+                                    <span className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-full text-sm">
                                         <MapPin size={16} className="text-red-400" />
                                         {selectedEvent.venue || 'Venue TBD'}
                                     </span>
@@ -553,7 +548,7 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                         </div>
 
                         {/* Modal Content */}
-                        <div className="p-8">
+                        <div className="p-5 sm:p-8">
                             {/* Rating display for past events */}
                             {selectedEvent.status === 'past' && selectedEvent.avgRating != null && selectedEvent.avgRating > 0 && (
                                 <div className="flex items-center gap-3 mb-6 bg-yellow-500/10 border border-yellow-500/20 px-4 py-3 rounded-xl">
@@ -592,13 +587,15 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                                 )}
                             </div>
 
+                            <EventActions event={selectedEvent}/>
+                            {registration?.participantUpdate && <p className="mb-5 rounded-lg bg-blue-900/30 p-4 whitespace-pre-wrap break-words">Organizer update: {registration.participantUpdate}</p>}
                             {/* Action Buttons */}
-                            <div className="flex flex-col sm:flex-row gap-4 pt-8 border-t border-white/10">
+                            <div className="flex flex-col sm:flex-row sm:flex-wrap gap-4 pt-8 border-t border-white/10">
                                 {renderActionButton()}
                             </div>
                         </div>
                     </div>
-                </div>
+                </Modal>
             )}
 
             {showCheckIn && selectedEvent && user && (
@@ -629,17 +626,14 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
 
             {/* Unregister confirmation dialog */}
             {confirmUnregister && (
-                <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
-                    role="dialog" aria-modal="true" aria-labelledby="unregister-dialog-title"
-                    onClick={(e) => { if (e.target === e.currentTarget) setConfirmUnregister(false); }}
-                    onKeyDown={(e) => { if (e.key === "Escape") setConfirmUnregister(false); }}
-                >
-                    <div className="bg-[#0a0a0a] border border-white/10 rounded-2xl w-full max-w-md shadow-2xl animate-in zoom-in-95 duration-200 p-8">
+                <Modal labelledBy="unregister-dialog-title" onDismiss={() => { if (!unregistering) setConfirmUnregister(false); }}>
+                    <div className="bg-[#0a0a0a] border border-white/10 rounded-2xl w-full max-w-md shadow-2xl animate-in zoom-in-95 duration-200 p-5 sm:p-8">
                         <h3 id="unregister-dialog-title" className="text-xl font-bold text-white mb-3">Unregister from Event?</h3>
                         <p className="text-gray-400 text-sm mb-6">
                             You will be removed from this event. If there is a waitlist, the next person will be promoted.
                         </p>
-                        <div className="flex gap-3 justify-end">
+                        {registrationError && <p role="alert" className="mb-4 text-sm text-red-300">{registrationError}</p>}
+                        <div className="flex flex-wrap gap-3 justify-end">
                             <button
                                 onClick={() => setConfirmUnregister(false)}
                                 className="px-6 py-2 bg-white/10 hover:bg-white/20 text-gray-300 rounded-lg transition-colors"
@@ -648,19 +642,15 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                             </button>
                             <button
                                 onClick={handleUnregister}
-                                disabled={unregistering}
+                                disabled={unregistering || selectedEvent?.registrationStatus !== "open"}
                                 className="px-6 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg transition-colors disabled:opacity-50 flex items-center gap-2"
                             >
                                 {unregistering ? <Loader2 size={18} className="animate-spin" /> : "Yes, Unregister"}
                             </button>
                         </div>
                     </div>
-                </div>
+                </Modal>
             )}
         </div>
     );
 }
-
-import CheckInModal from "@/components/public/CheckInModal";
-import FeedbackModal from "@/components/public/FeedbackModal";
-import TeamRegistrationModal from "@/components/public/TeamRegistrationModal";

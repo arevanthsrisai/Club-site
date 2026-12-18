@@ -1,3 +1,5 @@
+import { isGalleryObjectKey } from "@/lib/storageValidation";
+import { sniffMediaUpload } from "@/lib/mediaUploadServer";
 import { NextResponse } from "next/server";
 import { getAdminContext, hasPermission, unauthorized, forbidden } from "@/lib/serverAuthz";
 import { getAdminFirestore } from "@/lib/firebaseAdmin";
@@ -81,9 +83,9 @@ export async function POST(request: Request) {
 
         const storageKey = typeof data.storageKey === "string" ? data.storageKey : "";
         const eventId = typeof data.eventId === "string" ? data.eventId : "";
-        if (!storageKey) {
+        if (!isGalleryObjectKey(storageKey)) {
             failed++;
-            push(id, "failed", "missing storageKey");
+            push(id, "failed", "invalid gallery storageKey");
             continue;
         }
 
@@ -95,8 +97,13 @@ export async function POST(request: Request) {
                 continue;
             }
 
-            const contentType = obj.contentType ?? "video/mp4";
-            const thumb = await generateVideoThumbnail(obj.body, contentType);
+            const media = await sniffMediaUpload(obj.body);
+            if (media?.type !== "video") {
+                failed++;
+                push(id, "failed", "unsupported video content");
+                continue;
+            }
+            const thumb = await generateVideoThumbnail(obj.body, media.contentType);
             if (!thumb) {
                 failed++;
                 push(id, "failed", "FFmpeg could not extract a frame");
@@ -115,9 +122,9 @@ export async function POST(request: Request) {
             await docSnap.ref.update({ thumbnailKey: thumbKey });
             succeeded++;
             push(id, "success");
-        } catch (error) {
+        } catch {
             failed++;
-            push(id, "failed", error instanceof Error ? error.message : "unexpected error");
+            push(id, "failed", "thumbnail processing failed");
         }
     }
 

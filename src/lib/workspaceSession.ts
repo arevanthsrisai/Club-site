@@ -1,0 +1,19 @@
+import { getAdminAuth } from './firebaseAdmin';
+import { resolveAccount } from './serverAuthz';
+import { isRecent } from './accessPolicy';
+
+export const SESSION_COOKIE = '__Host-relu-session';
+export const SESSION_SECONDS = 8 * 3600;
+
+export async function sessionAccount(cookie?: string) {
+    if (!cookie || cookie.length > 8192) return null;
+    try {
+        const token = await getAdminAuth().verifySessionCookie(cookie, true);
+        if (!isRecent(token.auth_time, SESSION_SECONDS)) return null;
+        const account = await resolveAccount(token.uid);
+        if (account?.isAdmin && process.env.ADMIN_REQUIRE_MFA === 'true' && !token.firebase?.sign_in_second_factor) return null;
+        return account;
+    } catch {
+        return null;
+    }
+}

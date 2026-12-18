@@ -38,16 +38,15 @@ export default async function AlumniPage() {
         <div className="min-h-screen pt-32 md:pt-36 pb-20 relative z-[1]">
             {/* Header */}
             <div className="text-center mb-16 relative">
-                <h1 className="text-[3rem] md:text-[4rem] text-white uppercase tracking-[10px] font-bold animate-[aurora_8s_linear_infinite] relative inline-block">
+                <h1 className="public-title">
                     Alumni Network
-                    <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[120%] h-full bg-purple-500/20 blur-[50px] rounded-full -z-10" />
                 </h1>
                 <p className="text-gray-400 text-lg mt-4 max-w-2xl mx-auto px-4">
                     Past members who helped build ReLU, and where they are now.
                 </p>
             </div>
 
-            <div className="max-w-[1400px] mx-auto px-6 pb-20">
+            <div className="max-w-[1400px] mx-auto px-4 sm:px-6">
                 {groups.length > 0 ? (
                     groups.map((group) => (
                         <section key={group.title} className="mb-14 last:mb-0">
@@ -71,7 +70,7 @@ export default async function AlumniPage() {
                                     return (
                                         <div
                                             key={alumnus.id}
-                                            className="group relative bg-white/5 border border-white/10 rounded-2xl p-6 hover:border-blue-500/30 hover:bg-white/[0.07] transition-all duration-500 hover:-translate-y-1 flex flex-col h-full"
+                                            className="group relative bg-white/5 border border-white/10 rounded-2xl p-6 hover:border-blue-500/30 hover:bg-white/[0.07] transition-colors flex flex-col h-full"
                                         >
                                             {/* Avatar */}
                                             <div className="flex justify-center mb-4">
@@ -79,7 +78,7 @@ export default async function AlumniPage() {
                                                     // eslint-disable-next-line @next/next/no-img-element
                                                     <img
                                                         src={alumnus.photoURL}
-                                                        alt={alumnus.name}
+                                                        alt="" width={80} height={80}
                                                         loading="lazy"
                                                         decoding="async"
                                                         className="w-20 h-20 rounded-full object-cover border-2 border-white/10 group-hover:border-blue-500/50 transition-colors shadow-xl"

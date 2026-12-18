@@ -178,7 +178,7 @@ export default function AdminUsersPage() {
             const sent = await sendNotification(
                 reg.email,
                 "ReLU Admin Access Approved",
-                `Congratulations! Your request to join as an admin of the ReLU Club has been approved.\n\nWelcome to the team! Please log in at ${window.location.origin}/admin/login to get started.`
+                `Congratulations! Your request to join as an admin of the ReLU Club has been approved.\n\nWelcome to the team! Please log in at ${window.location.origin}/auth/login to get started.`
             );
             if (sent) toast.success("User approved!");
             else toast.warning("User approved, but the email could not be sent.");

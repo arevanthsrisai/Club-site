@@ -37,7 +37,7 @@ Read-only inventory of the box: OS/arch, RAM/swap/disk, which ports
 (80/443/3000) are already held and by what, existing nginx/systemd/docker
 surface, firewall state, Node presence, and whether the DEPLOY.md §0
 directories already exist. It installs nothing and changes nothing. Fix
-whatever it flags (missing Node 22, occupied port 80, `sites-enabled/default`
+whatever it flags (missing Node 26, occupied port 80, `sites-enabled/default`
 conflict, thin swap for the build) **before** running the install commands
 below, and keep your SSH session alive before enabling ufw.
 
@@ -47,10 +47,10 @@ below, and keep your SSH session alive before enabling ufw.
 sudo apt update
 sudo apt install -y ca-certificates curl gnupg git nginx
 
-# Node 22 (engines.node is 22.x; firebase-admin requires it)
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+# Node 26 (engines.node is 26.x; firebase-admin requires it)
+curl -fsSL https://deb.nodesource.com/setup_26.x | sudo -E bash -
 sudo apt install -y nodejs
-node -v   # expect v22.x
+node -v   # expect v26.15.1 or later in 26.x
 
 # Deploy user + directory skeleton
 sudo useradd -m -s /bin/bash relu
@@ -191,7 +191,7 @@ Supervision model:
 
 ## 5a. Birthday e-mails
 
-The admin dashboard (`/admin`) has a **Birthday E-mails** card: it lists who has
+The authenticated workspace has a **Birthday E-mails** card: it lists who has
 a birthday today (active team members and registered students, de-duplicated
 by address) and, for the CTO, offers **Send wishes now** plus a
 **Send automatically every morning** switch. The switch is stored in

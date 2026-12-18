@@ -1,11 +1,13 @@
+import { mobileVideoKey } from "@/lib/mediaVariants";
+import { publishPhoto } from "@/lib/mediaImages";
+import { MediaUploadError, readMediaForm, sniffMediaUpload } from "@/lib/mediaUploadServer";
 import { NextResponse } from "next/server";
 import { verifyAuthToken } from "@/lib/serverAuth";
 import { getAdminContext, hasPermission, logServerActivity } from "@/lib/serverAuthz";
 import {
-    getStorageConfig, sniffMedia, buildGalleryKey, uploadObject, losslesslyOptimize,
-    MAX_GALLERY_UPLOAD_BYTES,
+    MAX_GALLERY_UPLOAD_BYTES, deleteObjectPermanent, getStorageConfig, buildGalleryKey, uploadObject, losslesslyOptimize,
 } from "@/lib/objectStorage";
-import { compressVideo, checkFfmpeg } from "@/lib/videoCompress";
+import { compressVideo } from "@/lib/videoCompress";
 import { generateVideoThumbnail } from "@/lib/videoThumbnail";
 
 /**
@@ -15,15 +17,14 @@ import { generateVideoThumbnail } from "@/lib/videoThumbnail";
  * holding "gallery.manage" (CTO always qualifies) — never client-checked.
  * Input: multipart/form-data { file, eventId }.
  *
- * Images are stored losslessly recompressed where possible (PNG/AVIF -> WebP
- * lossless when smaller) or byte-for-byte when the store is already optimal.
+ * Gallery photos use a sanitized master and versioned WebP previews.
  *
  * Videos are normalized with FFmpeg into browser-compatible H.264/AAC MP4
- * (never a bigger-than-original remux) and get a generated poster thumbnail.
+ * (faststart, metadata removed) and get a generated poster thumbnail.
  * Processing results — including failures — are reported in the response so
  * the client can mark the item honestly; the original bytes are preserved in
- * B2 (with a `-orig` suffix key) whenever the compressed output is missing or
- * crashed, enabling recovery and future reprocessing without a re-upload.
+ * B2 under a restricted recovery key when normalized bytes differ. A failed
+ * transcode keeps the accepted source as the playable partial result.
  */
 export async function POST(request: Request) {
     const auth = await verifyAuthToken(request);
@@ -37,30 +38,36 @@ export async function POST(request: Request) {
     const config = getStorageConfig();
     if (!config) return NextResponse.json({ error: "Gallery object storage is not configured. Set the B2_* environment variables (B2_S3_ENDPOINT, B2_REGION, B2_BUCKET_NAME, B2_APPLICATION_KEY_ID, B2_APPLICATION_KEY) and restart the server." }, { status: 503 });
 
-    let form: FormData;
+    let upload;
     try {
-        form = await request.formData();
-    } catch {
+        upload = await readMediaForm(request, "eventId");
+    } catch (error) {
+        if (error instanceof MediaUploadError) return NextResponse.json({ error: error.message }, { status: error.status });
         return NextResponse.json({ error: "Invalid upload request." }, { status: 400 });
     }
-    const file = form.get("file");
-    const eventId = form.get("eventId");
-    if (!(file instanceof File) || typeof eventId !== "string" || !eventId.trim()) {
-        return NextResponse.json({ error: "A file and eventId are required." }, { status: 400 });
-    }
-    if (file.size === 0 || file.size > MAX_GALLERY_UPLOAD_BYTES) {
-        return NextResponse.json({ error: `File must be between 1 byte and ${Math.round(MAX_GALLERY_UPLOAD_BYTES / 1024 / 1024)} MB.` }, { status: 400 });
+    const { file, value } = upload;
+    const eventIdClean = value.trim();
+    if (!/^[\w-]{1,64}$/.test(eventIdClean)) {
+        return NextResponse.json({ error: "Invalid event reference." }, { status: 400 });
     }
 
     // Validate real content, not the browser-provided MIME type.
     const buf = Buffer.from(await file.arrayBuffer());
-    const sniffed = sniffMedia(buf, file.type);
+    const sniffed = await sniffMediaUpload(buf);
     if (!sniffed) return NextResponse.json({ error: "Unsupported media type (jpg/png/gif/webp/avif/mp4/webm/pdf)." }, { status: 400 });
 
-    const eventIdClean = eventId.trim();
     const baseName = file.name.replace(/\.[^.]+$/, "");
 
-    // ------------------------------ images / pdf ------------------------------
+    if (sniffed.type === "image") {
+        try {
+            const photo = await publishPhoto(config, eventIdClean, buf);
+            await logServerActivity(ctx.uid, ctx.name, "Uploaded gallery media", { namespace: "gallery", contentType: photo.contentType, key: photo.key });
+            return NextResponse.json({ ...photo, originalSize: buf.length, lossless: false, processingStatus: "done" });
+        } catch {
+            return NextResponse.json({ error: "Could not process or store the photo. Try again." }, { status: 500 });
+        }
+    }
+
     if (sniffed.type !== "video") {
         const optimized = await losslesslyOptimize(buf, sniffed.contentType);
         const key = buildGalleryKey(eventIdClean, baseName, optimized.ext);
@@ -75,8 +82,8 @@ export async function POST(request: Request) {
                 lossless: optimized.contentType === "image/webp" && optimized.contentType !== sniffed.contentType,
                 processingStatus: "done",
             });
-        } catch (error) {
-            console.error("Gallery upload failed:", error);
+        } catch {
+            console.error("Gallery upload failed.");
             return NextResponse.json({ error: "Upload to storage failed. Please try again." }, { status: 500 });
         }
     }
@@ -90,12 +97,12 @@ export async function POST(request: Request) {
     let processingStatus: "done" | "partial" = "done";
     let processingError: string | undefined;
 
-    if (!stored) {
+    if (!stored || stored.length === 0 || stored.length > MAX_GALLERY_UPLOAD_BYTES) {
         // Compression failed: keep the original usable rather than rejecting
         // the upload — the media still plays for webm/mp4 sources; document
         // the honest status so the UI never claims full success.
         processingStatus = "partial";
-        processingError = result.error;
+        processingError = "Video processing failed. The original file was stored.";
         stored = buf;
         storedContentType = sniffed.contentType;
     }
@@ -104,21 +111,45 @@ export async function POST(request: Request) {
     // and future reprocessing without a re-upload).
     if (!stored.equals(buf)) {
         try {
-            const origKey = buildGalleryKey(eventIdClean, `${baseName}-orig`, extForVideo(sniffed.contentType));
+            const origKey = buildGalleryKey(eventIdClean, "private-original", extForVideo(sniffed.contentType));
             if (origKey) {
                 await uploadObject(config, origKey, buf, sniffed.contentType);
                 originalKey = origKey;
             }
-        } catch (err) {
-            console.warn("Original video preservation failed (continuing):", err);
+        } catch {
+            console.warn("Original video preservation failed (continuing).");
         }
     }
 
-    const videoKey = buildGalleryKey(eventIdClean, baseName, extForVideo(storedContentType));
+    let alternate: string | undefined;
+    let masterKey: string | undefined;
+    if (processingStatus === "done" && result.mobileData?.length && result.mobileData.length < stored.length) {
+        const candidate = buildGalleryKey(eventIdClean, "v1", ".mp4");
+        const mobileKey = candidate && mobileVideoKey(candidate);
+        if (candidate && mobileKey) {
+            try {
+                await uploadObject(config, mobileKey, result.mobileData, "video/mp4");
+                alternate = mobileKey;
+                masterKey = candidate;
+            } catch {
+                processingStatus = "partial";
+                processingError = "Mobile rendition unavailable.";
+            }
+        }
+    }
+    const videoKey = masterKey ?? buildGalleryKey(eventIdClean, "video", extForVideo(storedContentType));
     if (!videoKey) return NextResponse.json({ error: "Invalid event reference." }, { status: 400 });
 
+    let url: string;
     try {
-        const url = await uploadObject(config, videoKey, stored, storedContentType);
+        url = await uploadObject(config, videoKey, stored, storedContentType);
+    } catch {
+        for (const orphan of [alternate, originalKey]) {
+            if (orphan) await deleteObjectPermanent(config, orphan).catch(() => console.warn("Video rollback incomplete."));
+        }
+        return NextResponse.json({ error: "Upload to storage failed. Please try again." }, { status: 500 });
+    }
+    try {
 
         // Poster thumbnail from the SOURCE bytes (always works even when the
         // compression quality dropped the source's first frames).
@@ -132,8 +163,8 @@ export async function POST(request: Request) {
                     thumbnailKey = tk;
                 }
             }
-        } catch (err) {
-            console.warn("Video thumbnail generation failed (video stored):", err);
+        } catch {
+            console.warn("Video thumbnail generation failed (video stored).");
         }
         if (!thumbnailKey && processingStatus === "done") {
             processingStatus = "partial";
@@ -147,8 +178,8 @@ export async function POST(request: Request) {
             thumbnailKey, originalKey, processingStatus, ...(processingError ? { processingError } : {}),
             originalSize: buf.length, storedSize: stored.length,
         });
-    } catch (error) {
-        console.error("Gallery video upload failed:", error);
+    } catch {
+        console.error("Gallery video upload failed.");
         return NextResponse.json({ error: "Upload to storage failed. Please try again." }, { status: 500 });
     }
 }
@@ -161,6 +192,3 @@ function extForVideo(contentType: string): string {
         default: return ".mp4";
     }
 }
-
-// Re-export for tests referencing the availability probe through this module.
-export { checkFfmpeg };

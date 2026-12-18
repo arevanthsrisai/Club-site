@@ -1,7 +1,8 @@
+import { deliveryHeaders, externalImageUrl } from "@/lib/mediaDelivery";
 import { NextResponse } from "next/server";
 import { getAdminFirestore } from "@/lib/firebaseAdmin";
 import { isAssetId } from "@/lib/imageStash";
-import { getObject, getStorageConfig, validateKey } from "@/lib/objectStorage";
+import { streamObject, getStorageConfig, validateKey } from "@/lib/objectStorage";
 
 export const dynamic = "force-dynamic";
 
@@ -50,24 +51,18 @@ export async function GET(_request: Request, context: RouteContext) {
         if (!config) {
             return NextResponse.json({ error: "Media storage is not configured." }, { status: 503 });
         }
-        const object = await getObject(config, asset.key);
+        const object = await streamObject(config, asset.key);
         if (!object) {
             return NextResponse.json({ error: "Image not found." }, { status: 404 });
         }
-        return new Response(new Uint8Array(object.body), {
-            status: 200,
-            headers: imageHeaders(object.contentType ?? asset.contentType, `${id}`),
-        });
+        const headers = deliveryHeaders(object.contentType ?? asset.contentType, id, true);
+        headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");
+        return new Response(object.body, { status: 200, headers });
     }
 
     if (asset.externalUrl) {
-        let target: URL;
-        try {
-            target = new URL(asset.externalUrl);
-        } catch {
-            return NextResponse.json({ error: "Image location is invalid." }, { status: 500 });
-        }
-        if (target.protocol !== "https:" && target.protocol !== "http:") {
+        const target = externalImageUrl(asset.externalUrl);
+        if (!target || (target.protocol !== "https:" && target.protocol !== "http:")) {
             return NextResponse.json({ error: "Image location is invalid." }, { status: 500 });
         }
         return NextResponse.redirect(target, {
@@ -77,13 +72,4 @@ export async function GET(_request: Request, context: RouteContext) {
     }
 
     return NextResponse.json({ error: "Image not found." }, { status: 404 });
-}
-
-function imageHeaders(contentType: string | undefined, id: string): Headers {
-    const headers = new Headers();
-    headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");
-    headers.set("Content-Type", contentType || "application/octet-stream");
-    headers.set("X-Content-Type-Options", "nosniff");
-    headers.set("Content-Disposition", `inline; filename="${id}"`);
-    return headers;
 }

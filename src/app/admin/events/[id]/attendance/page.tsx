@@ -1,10 +1,12 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback } from "react";
-import Link from "next/link";
+import { manageEvent } from '@/services/events';
+import Link from "@/components/admin/Workspace";
 import { useParams } from "next/navigation";
 import { useToast } from "@/components/ui/Toast";
-import { useAuth } from "@/lib/auth";
+import { callRegistrationsApi, getEventRegistrations } from '@/services/registrations';
+import type { EventRegistration } from '@/types';
 import {
     getEvent,
     Event,
@@ -22,6 +24,8 @@ import { workflowState } from "@/lib/workflow";
 export default function EventAttendancePage() {
     const params = useParams<{ id: string }>();
     const [event, setEvent] = useState<Event | null>(null);
+    const [roster,setRoster] = useState<EventRegistration[]>([]);
+    const [busy,setBusy] = useState(false);
     const [records, setRecords] = useState<AttendanceRecord[]>([]);
     const [sessions, setSessions] = useState<AttendanceSession[]>([]);
     const [loading, setLoading] = useState(true);
@@ -38,14 +42,15 @@ export default function EventAttendancePage() {
     useEffect(() => {
         async function fetchData() {
             if (params.id) {
-                const [eventData, recsData, sessionsData] = await Promise.all([
-                    getEvent(params.id),
+                const [eventData, recsData, sessionsData, registrations] = await Promise.all([
+                    manageEvent('list').then(d => d.events.find(e => e.id === params.id) || null).catch(() => null),
                     getEventAttendanceRecords(params.id),
-                    getEventAttendanceSessions(params.id),
+                    getEventAttendanceSessions(params.id), getEventRegistrations(params.id),
                 ]);
                 setEvent(eventData);
                 setRecords(recsData);
                 setSessions(sessionsData);
+                setRoster(registrations);
             }
             setLoading(false);
         }
@@ -70,18 +75,29 @@ export default function EventAttendancePage() {
 
     const activeSession = sessions.find(s => s.id === event?.attendanceSessionId);
 
+    const correct = async (targetUserId:string,decision:'present'|'absent') => {
+        if (!activeSession || busy || !confirm(`Mark this student ${decision} for the active session? This action is logged.`)) return;
+        setBusy(true);
+        try {
+            await callRegistrationsApi('markAttendance',{eventId:params.id,targetUserId,sessionId:activeSession.id,decision});
+            setRecords(await getEventAttendanceRecords(params.id));
+            toast.success('Attendance updated.');
+        } catch (err) { toast.error(err instanceof Error ? err.message : 'Attendance update failed.'); }
+        finally { setBusy(false); }
+    };
+
     const confirmExport = useCallback(async () => {
         if (!exportModal || !event) return;
         setExportModal(prev => prev ? { ...prev, busy: true } : null);
         try {
-            await exportEventWorkflow(event.id, "attendance", exportModal.format, searchTerm);
+            await exportEventWorkflow(event.id, "attendance", exportModal.format, searchTerm,selectedSessionId);
             toast.success(`Attendance data exported as ${exportModal.format.toUpperCase()}.`);
             setExportModal(null);
         } catch (err: any) {
             toast.error(err?.message || "Export failed.");
             setExportModal(prev => prev ? { ...prev, busy: false } : null);
         }
-    }, [exportModal, event, toast, searchTerm]);
+    }, [exportModal, event, toast, searchTerm,selectedSessionId]);
 
     if (loading) {
         return (
@@ -101,7 +117,7 @@ export default function EventAttendancePage() {
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
                 <div>
                     <div className="flex items-center gap-4 mb-2">
-                        <Link href="/admin/events" className="w-10 h-10 flex items-center justify-center rounded-full bg-white/5 hover:bg-white/10 text-white transition-colors">
+                        <Link href="~/events" className="w-10 h-10 flex items-center justify-center rounded-full bg-white/5 hover:bg-white/10 text-white transition-colors">
                             <ArrowLeft size={18} />
                         </Link>
                         <div>
@@ -122,14 +138,14 @@ export default function EventAttendancePage() {
                         <Download size={16} /> Export
                     </button>
                     <Link
-                        href={`/admin/events/${event.id}/registrations`}
+                        href={`~/events/${event.id}/registrations`}
                         className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-gray-300 hover:bg-white/10 hover:text-white transition-colors"
                         title="View registrations"
                     >
                         Registrations
                     </Link>
                     <Link
-                        href={`/admin/events/${event.id}/feedback`}
+                        href={`~/events/${event.id}/feedback`}
                         className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-gray-300 hover:bg-white/10 hover:text-white transition-colors"
                         title="View feedback"
                     >
@@ -184,7 +200,7 @@ export default function EventAttendancePage() {
             <div className="mb-6">
                 <div className="flex items-center gap-3">
                     <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Session scope</span>
-                    <div className="flex gap-1 border border-white/10 rounded-xl bg-black/30 p-1">
+                    <div className="flex flex-wrap gap-1 border border-white/10 rounded-xl bg-black/30 p-1">
                         <button
                             type="button"
                             onClick={() => setSelectedSessionId("all")}
@@ -222,6 +238,23 @@ export default function EventAttendancePage() {
                 />
             </div>
 
+            {activeSession && state.status === 'live' && (selectedSessionId === 'all' || selectedSessionId === activeSession.id) && (
+                <details className="rounded-xl border border-white/10 mb-5 p-4">
+                    <summary className="cursor-pointer">Manual check-in · search above to narrow the approved roster</summary>
+                    <ul className="max-h-64 overflow-auto divide-y divide-white/10">
+                        {roster.filter(r => ['registered','attended'].includes(r.status) && r.approvalStatus !== 'pending').flatMap(r =>
+                            [{...r.userDetails,userId:r.userId},...(r.teamMembers || [])].map(person => {
+                                const uid = person.userId;
+                                if (!uid || !`${person.name} ${person.rollNo} ${r.teamName || ''}`.toLowerCase().includes(searchTerm.toLowerCase())) return null;
+                                const present = records.some(rec => rec.sessionId === activeSession.id && rec.userId === uid);
+                                return <li key={uid} className="flex items-center justify-between gap-2 py-2 text-sm">
+                                    <span>{person.name} · {person.rollNo} {r.teamName}</span>
+                                    <button disabled={busy} className="p-2 text-blue-300" onClick={() => correct(uid,present ? 'absent' : 'present')}>{present ? 'Present · undo' : 'Mark present'}</button>
+                                </li>;
+                            }))}
+                    </ul>
+                </details>
+            )}
             {/* Table */}
             <div className="bg-white/5 border border-white/10 rounded-xl overflow-hidden backdrop-blur-sm">
                 <div className="overflow-x-auto">

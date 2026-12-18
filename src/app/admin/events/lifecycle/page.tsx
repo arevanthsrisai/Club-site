@@ -1,5 +1,7 @@
 "use client";
 
+import { useWorkspace } from "@/components/admin/Workspace";
+
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 
@@ -11,10 +13,11 @@ import { useRouter } from "next/navigation";
  */
 export default function LifecycleRedirect() {
     const router = useRouter();
+    const base = useWorkspace();
 
     useEffect(() => {
-        router.replace("/admin/events");
-    }, [router]);
+        router.replace(`${base}/events`);
+    }, [router, base]);
 
     return null;
 }

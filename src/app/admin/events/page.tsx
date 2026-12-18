@@ -1,17 +1,20 @@
 "use client";
+import {useAccess} from "@/components/admin/Workspace";
 
-import Link from "next/link";
+import Link from "@/components/admin/Workspace";
 import { useState, useEffect, useMemo } from "react";
-import { getEventRegistrationCounts, Event, createEvent, deleteEvent, subscribeToEvents, logActivity } from "@/lib/api";
+import { getEventRegistrationCounts, Event, createEvent, deleteEvent, manageEvent, effectiveEvent } from "@/lib/api";
 import { Plus, Edit2, Trash2, Copy, RefreshCw, Users, Calendar, Search, AlertCircle } from "lucide-react";
 import PageHeader from "@/components/ui/PageHeader";
 import { useRouter } from "next/navigation";
-import { useAuth } from "@/lib/auth";
+
 import { useToast } from "@/components/ui/Toast";
 
 const STATUS_FILTERS = ["all", "upcoming", "ongoing", "past"] as const;
 
 export default function EventsAdmin() {
+    const {isCTO,permissions}=useAccess();
+    const manage=isCTO || permissions.includes('events.manage');
     const [events, setEvents] = useState<Event[]>([]);
     const [loading, setLoading] = useState(true);
     const [counts, setCounts] = useState<Record<string, number>>({});
@@ -23,7 +26,7 @@ export default function EventsAdmin() {
     const [deleteBusy, setDeleteBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const router = useRouter();
-    const { profile } = useAuth();
+    const [revision, reload] = useState(0);
     const toast = useToast();
 
     useEffect(() => {
@@ -34,16 +37,18 @@ export default function EventsAdmin() {
 
     useEffect(() => {
         setError(null);
-        const unsubscribe = subscribeToEvents((data) => {
-            setEvents(data);
-            setLoading(false);
-        }, () => {
-            setLoading(false);
-            setError("Could not load events. Firestore may be unreachable — try the refresh button.");
-        });
+        let current = true;
+        manageEvent('list').then(({events}) => {
+            if (current) setEvents(events.map(effectiveEvent));
+        }).catch(() => { if (current) setError('Could not load events. Check your permissions and retry.'); })
+            .finally(() => { if (current) setLoading(false); });
+        return () => { current = false; };
+    }, [revision]);
 
-        // Cleanup subscription on unmount
-        return () => unsubscribe();
+    useEffect(() => {
+        const refresh = () => reload(n => n+1);
+        window.addEventListener('focus',refresh);
+        return () => window.removeEventListener('focus',refresh);
     }, []);
 
     // Registration counts (real aggregate counts, one query per event).
@@ -74,7 +79,7 @@ export default function EventsAdmin() {
         setDeleteBusy(true);
         try {
             await deleteEvent(deleting.id);
-            await logActivity(profile?.uid!, profile?.displayName || "Admin", `Deleted event: ${deleting.title}`);
+            reload(n => n+1);
             toast.success("Event deleted.");
             setDeleting(null);
         } catch (e: any) {
@@ -91,7 +96,7 @@ export default function EventsAdmin() {
         // goes through the normal draft → publish flow.
         const { id, ...rest } = event;
         const newEvent = {
-            ...rest,
+            ...rest, publication:'draft' as const, publishAt:null, registrationOpensAt:null, registrationClosesAt:null,
             title: `${event.title} (Copy)`,
             status: "upcoming" as const,
             registrationStatus: "upcoming" as const,
@@ -102,8 +107,8 @@ export default function EventsAdmin() {
             feedbackCount: 0,
         };
 
-        await createEvent(newEvent);
-        await logActivity(profile?.uid!, profile?.displayName || "Admin", `Cloned event: ${event.title}`);
+        try { await createEvent(newEvent); } catch (err) { toast.error(err instanceof Error ? err.message : "Clone failed."); return; }
+        reload(n => n+1);
 
         toast.success("Event cloned successfully!");
     };
@@ -121,14 +126,14 @@ export default function EventsAdmin() {
                             LIVE
                         </div>
                         <Link
-                            href="/admin/events/lifecycle"
+                            href="~/events/lifecycle"
                             className="bg-white/10 hover:bg-white/20 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors border border-white/10"
                         >
                             <Users size={18} />
                             <span>Registrations &amp; attendance</span>
                         </Link>
                         <Link
-                            href="/admin/events/new"
+                            href="~/events/new"
                             className="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors"
                         >
                             <Plus size={18} />
@@ -209,6 +214,7 @@ export default function EventsAdmin() {
                                 <tr key={event.id} className="hover:bg-white/5 transition-colors">
                                     <td className="p-4 font-medium text-white">
                                         {event.title}
+                        <p className="text-xs text-blue-300 capitalize">{event.publication || "published"}</p>
                                         {event.venue && <p className="text-xs text-gray-500 mt-0.5">{event.venue}</p>}
                                     </td>
                                     <td className="p-4 text-gray-300">{event.date}</td>
@@ -236,7 +242,7 @@ export default function EventsAdmin() {
                                     </td>
                                     <td className="p-4 text-right space-x-2 flex justify-end">
                                         <Link
-                                            href={`/admin/events/${event.id}/registrations`}
+                                            href={`~/events/${event.id}/registrations`}
                                             className="text-green-400 hover:text-green-300 p-2 rounded hover:bg-white/5"
                                             title="View Registrations"
                                             aria-label={`View registrations for ${event.title}`}
@@ -244,18 +250,18 @@ export default function EventsAdmin() {
                                             <Users size={18} />
                                         </Link>
                                         <button
-                                            onClick={() => handleClone(event)}
+                                            disabled={!manage && !permissions.includes('events.create')} onClick={() => handleClone(event)}
                                             className="text-yellow-400 hover:text-yellow-300 p-2 rounded hover:bg-white/5"
                                             title="Clone Event"
                                             aria-label={`Clone ${event.title}`}
                                         >
                                             <Copy size={18} />
                                         </button>
-                                        <Link href={`/admin/events/${event.id}`} className="text-blue-400 hover:text-blue-300 p-2 rounded hover:bg-white/5" title="Edit" aria-label={`Edit ${event.title}`}>
+                                        <Link href={`~/events/${event.id}`} className="text-blue-400 hover:text-blue-300 p-2 rounded hover:bg-white/5" title="Edit" aria-label={`Edit ${event.title}`}>
                                             <Edit2 size={18} />
                                         </Link>
                                         <button
-                                            onClick={() => setDeleting(event)}
+                                            disabled={!manage && !permissions.includes('events.delete')} onClick={() => setDeleting(event)}
                                             className="text-red-400 hover:text-red-300 p-2 rounded hover:bg-white/5"
                                             title="Delete"
                                             aria-label={`Delete ${event.title}`}
@@ -286,8 +292,7 @@ export default function EventsAdmin() {
                     <div className="bg-[#0c0c14] border border-red-500/30 rounded-xl p-6 w-full max-w-md">
                         <h2 id="delete-event-title" className="text-lg font-bold mb-2 flex items-center gap-2 text-red-400"><Trash2 size={18} /> Delete event</h2>
                         <p className="text-sm text-gray-300">
-                            Permanently delete <strong>{deleting.title}</strong>? The event document is removed; its
-                            registrations, attendance and feedback remain as historical records.
+                            Permanently delete <strong>{deleting.title}</strong>? Events with registrations must be archived instead. Linked media and forms are retained.
                         </p>
                         <div className="flex justify-end gap-3 mt-6">
                             <button onClick={() => !deleteBusy && setDeleting(null)} className="px-4 py-2 text-gray-400 hover:text-white" disabled={deleteBusy}>Cancel</button>

@@ -33,27 +33,21 @@ export default function TeamMemberCard({
     const initials = member.name.charAt(0).toUpperCase();
     const accent = accentScope ?? (member.name.length % 2 === 0 ? "blue" : "purple");
 
-    const halo =
-        accent === "yellow"
-            ? "bg-gradient-to-r from-yellow-400 to-yellow-600"
-            : accent === "purple"
-                ? "bg-gradient-to-r from-purple-500 to-pink-500"
-                : "bg-gradient-to-r from-blue-500 to-cyan-400";
-
-    const ring = accent === "yellow" ? "border-yellow-500/30" : "border-blue-500/30";
+    const ring = {
+        blue: "border-blue-400/50",
+        purple: "border-violet-400/50",
+        yellow: "border-amber-300/50",
+    }[accent];
 
     return (
         <button
             type="button"
             onClick={onOpen}
+            aria-haspopup="dialog"
             aria-label={`View contact details for ${member.name}`}
-            className="group relative w-full max-w-sm text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded-2xl"
+            className="group relative h-full w-full max-w-sm text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded-2xl"
         >
-            <div
-                className={`absolute -inset-0.5 rounded-2xl opacity-40 group-hover:opacity-90 blur-md transition duration-300 ${halo}`}
-                aria-hidden="true"
-            />
-            <div className="relative bg-black/80 backdrop-blur-xl rounded-2xl p-6 border border-blue-500/30 flex flex-col items-center transition-transform duration-300 group-hover:-translate-y-1 motion-reduce:group-hover:translate-y-0">
+            <div className="surface flex h-full flex-col items-center p-6 transition-colors group-hover:border-blue-400/50 group-hover:bg-white/10">
                 <div className="relative w-24 h-24 mb-4">
                     <div className={`w-full h-full rounded-full border-2 ${ring} overflow-hidden shadow-[0_0_15px_rgba(59,130,246,0.3)] bg-black relative`}>
                         {member.image ? (
@@ -71,8 +65,8 @@ export default function TeamMemberCard({
                     )}
                 </div>
                 <h3 className="text-lg font-bold text-white mb-1 break-words group-hover:text-blue-300 transition-colors">{member.name}</h3>
-                <p className="text-xs text-blue-400/90 uppercase tracking-widest font-mono break-words mb-2">{member.role}</p>
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-gray-500 group-hover:text-blue-400 transition-colors">
+                <p className="text-xs text-blue-300 uppercase tracking-widest font-mono break-words mb-2">{member.role}</p>
+                <span className="mt-auto inline-flex items-center gap-1 pt-2 text-xs font-semibold text-gray-500 group-hover:text-blue-400 transition-colors">
                     <User size={11} aria-hidden="true" /> Details <ChevronRight size={11} className="group-hover:translate-x-0.5 transition-transform" aria-hidden="true" />
                 </span>
             </div>

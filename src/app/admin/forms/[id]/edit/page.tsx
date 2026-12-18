@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import FormBuilder, { draftFromForm } from "@/components/admin/FormsFormBuilder";
 import PageHeader from "@/components/ui/PageHeader";
-import { subscribeToForm } from "@/services/forms";
+import { subscribeToForm, formAccess } from "@/services/forms";
 import type { Form } from "@/types/forms";
 import { ClipboardList, CloudOff } from "lucide-react";
 
@@ -18,16 +18,19 @@ export default function EditFormPage() {
     // saving from another tab through the same subscription.
     useEffect(() => {
         if (!params.id) return;
+        let cancelled=false;
         const unsub = subscribeToForm(
             params.id,
-            (f, isMissing) => {
-                setForm(f);
+            async (f, isMissing) => {
+                const loaded=f ? await formAccess(f,true).catch(()=>null) : null;
+                if (cancelled) return;
+                setForm(loaded);
                 setMissing(isMissing && !f);
                 setLoading(false);
             },
             () => setLoading(false)
         );
-        return unsub;
+        return ()=>{cancelled=true;unsub();};
     }, [params.id]);
 
     return (

@@ -2,7 +2,7 @@
 // format by parsing the generated file, not just checking bytes exist).
 //
 //   CSV  — RFC-4180 quoting verified by parsing, BOM, formula-injection guard
-//   XLSX — opened with exceljs (valid OOXML workbook, header, string cells)
+//   XLSX — opened with read-excel-file (valid OOXML workbook, header, string cells)
 //   PDF  — %PDF header + readable document text (uncompressed jsPDF streams)
 //   DOCX — unzipped with JSZip: valid OOXML Word package, document.xml holds
 //          labels/answers, header row repeats (w:tblHeader)
@@ -64,7 +64,7 @@ const payload = {
     ],
 };
 
-const resolveFormExports = () => import('exceljs');
+import readExcelFile from 'read-excel-file/node';
 
 function cell(value) { return `"${String(value).replace(/"/g, '""')}"`; }
 
@@ -82,8 +82,8 @@ function parseCsv(text) {
             } else cur += c;
         } else if (c === '"') inQuotes = true;
         else if (c === ',') { row.push(cur); cur = ''; }
-        else if (c === '\r' || c === '\n') {
-            if (c === '\r' && text[i + 1] === '\n') i++;
+        else if (c === '\x0d' || c === '\n') {
+            if (c === '\x0d' && text[i + 1] === '\n') i++;
             if (row.length || cur !== '') { row.push(cur); rows.push(row); row = []; cur = ''; }
         } else cur += c;
     }
@@ -119,22 +119,17 @@ test('CSV export filename is safe', () => {
 });
 
 test('XLSX is a readable workbook with correct headers and phone strings', async () => {
-    const ExcelJS = (await resolveFormExports()).default;
-    const buf = await toXlsx(payload);
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(buf);
-    const ws = wb.getWorksheet('Submissions');
+    const sheets = await readExcelFile(await toXlsx(payload));
+    const ws = sheets.find(s => s.sheet === 'Submissions');
     assert.ok(ws, 'Submissions sheet exists');
-    const headerRow = ws.getRow(1);
-    const headerValues = [];
-    headerRow.eachCell(c => headerValues.push(String(c.value)));
+    const headerValues = ws.data[0];
     assert.ok(headerValues.includes('Name'));
     assert.ok(headerValues.includes('Submitted at'));
     const phoneIdx = headerValues.indexOf('Phone') + 1;
     assert.ok(phoneIdx > 0, 'Phone column present');
-    assert.strictEqual(String(ws.getRow(2).getCell(phoneIdx).value), '09876543210', 'leading zero preserved');
+    assert.strictEqual(ws.data[1][phoneIdx - 1], '09876543210', 'leading zero preserved');
     // Metadata sheet exists too.
-    assert.ok(wb.getWorksheet('Form details'), 'form details sheet');
+    assert.ok(sheets.some(s => s.sheet === 'Form details'), 'form details sheet');
 });
 
 test('PDF is a valid PDF document containing the report text', () => {

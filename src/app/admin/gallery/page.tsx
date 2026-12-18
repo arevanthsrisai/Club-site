@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { getEvents } from "@/lib/api";
 import { Event } from "@/types";
 import { Calendar, Image as ImageIcon, ArrowRight, Loader2 } from "lucide-react";
-import Link from "next/link";
+import Link from "@/components/admin/Workspace";
 import Image from "next/image";
 import PageHeader from "@/components/ui/PageHeader";
 
@@ -36,7 +36,7 @@ export default function AdminGalleryDashboard() {
                 {events.map((event) => (
                     <Link
                         key={event.id}
-                        href={`/admin/gallery/${event.id}`}
+                        href={`~/gallery/${event.id}`}
                         className="group bg-white/5 border border-white/10 rounded-xl overflow-hidden hover:bg-white/10 hover:border-blue-500/50 transition-all hover:scale-[1.02]"
                     >
                         {/* Event Thumbnail (reuse event image if available) */}

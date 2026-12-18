@@ -1,5 +1,6 @@
 import { db } from "@/lib/firebase";
-import { doc, getDoc, setDoc, updateDoc, Timestamp, writeBatch, collection, query, where, getDocs, deleteDoc, onSnapshot } from "firebase/firestore";
+import { doc, getDoc, setDoc, serverTimestamp, collection, getCountFromServer } from "firebase/firestore";
+import { getAuthHeaders } from "@/lib/authHeaders";
 import { normalizeEmail } from "@/lib/normalizeEmail";
 import { UserProfile } from "@/types";
 
@@ -8,13 +9,13 @@ import { UserProfile } from "@/types";
 export async function createUserProfile(uid: string, email: string, rollNo?: string) {
     const normalized = normalizeEmail(email) ?? email;
     const randomAvatar = await getRandomDefaultAvatar();
-    const userProfile: UserProfile = {
+    const userProfile = {
         uid,
         email: normalized,
         photoURL: randomAvatar,
         isVerified: false,
-        rollNo,
-        createdAt: Timestamp.now()
+        ...(rollNo ? { rollNo } : {}),
+        createdAt: serverTimestamp()
     };
     await setDoc(doc(db, "users", uid), userProfile);
 }
@@ -54,7 +55,7 @@ export async function getUserProfile(uid: string): Promise<UserProfile | null> {
         const docRef = doc(db, "users", uid);
         const docSnap = await getDoc(docRef);
         if (docSnap.exists()) {
-            return { uid: docSnap.id, ...docSnap.data() } as UserProfile;
+            return { ...docSnap.data(), uid: docSnap.id } as UserProfile;
         }
         return null;
     } catch (error) {
@@ -64,63 +65,33 @@ export async function getUserProfile(uid: string): Promise<UserProfile | null> {
 }
 
 export async function updateUserProfile(uid: string, data: Partial<UserProfile>) {
-    await setDoc(doc(db, "users", uid), data, { merge: true });
-}
-
-// --- Tenure Check (3 Years for Public Users) ---
-const PUBLIC_TENURE_MS = 3 * 365 * 24 * 60 * 60 * 1000; // 3 Years
-
-export async function checkUserTenure(user: UserProfile) {
-    if (!user.createdAt) return false;
-
-    const start = user.createdAt.toDate().getTime();
-    const now = Date.now();
-
-    if (now - start > PUBLIC_TENURE_MS) {
-        console.warn(`Public tenure expired for ${user.email}. Deleting account.`);
-        await deleteUserData(user.uid);
-        return true; // Deleted
+    // The profile form also handles recovery when initial creation failed.
+    // Never send undefined fields or change sign-in identity on ordinary edits.
+    const { email, createdAt, ...profile } = data;
+    const fields: Record<string, unknown> = Object.fromEntries(Object.entries(profile).filter(([, value]) => value !== undefined));
+    if (createdAt) {
+        fields.uid = uid;
+        fields.email = normalizeEmail(email);
+        fields.createdAt = serverTimestamp();
     }
-    return false; // Active
+    await setDoc(doc(db, "users", uid), fields, { merge: true });
 }
 
-// --- Data Purge (Identity Only) ---
+// A read may report expiry, never erase identity or historical data.
+export async function checkUserTenure(user: UserProfile): Promise<boolean> {
+    const start = user.createdAt?.toMillis?.();
+    return Number.isFinite(start) && Date.now() - start >= 3 * 365 * 86400000;
+}
+
+// Explicit account deletion only. The server verifies the caller and removes
+// Auth access before cleaning up Firestore. A failed request is not success.
 export async function deleteUserData(uid: string) {
-    const batch = writeBatch(db);
-
-    // 1. Delete User Profile
-    const userRef = doc(db, "users", uid);
-    batch.delete(userRef);
-
-    // 2. Delete Admin Profile (if exists)
-    const adminRef = doc(db, "admins", uid);
-    batch.delete(adminRef);
-
-    // 3. Delete Pending Registration (if exists)
-    const pendingRef = doc(db, "pending_registrations", uid);
-    batch.delete(pendingRef);
-
-    // Registrations and feedback are kept as historical records.
-    // They will remain as historical records (possibly with broken user links, which is acceptable).
-
-    // Commit all Firestore deletes
-    await batch.commit();
-
-    // 4. Delete Firebase Auth account via server-side API (requires Admin SDK)
-    try {
-        const { auth } = await import("@/lib/firebase");
-        const currentUser = auth.currentUser;
-        if (currentUser) {
-            const token = await currentUser.getIdToken();
-            await fetch(`/api/admin/delete-user?uid=${uid}`, {
-                method: 'DELETE',
-                headers: { 'Authorization': `Bearer ${token}` },
-            });
-        }
-    } catch (authError) {
-        // Non-fatal: Firestore data is already deleted. Auth cleanup is best-effort.
-        console.warn('Auth account deletion failed (non-fatal):', authError);
-    }
+    const headers = await getAuthHeaders();
+    if (!headers) throw new Error("Sign in again.");
+    const response = await fetch(`/api/admin/delete-user?uid=${encodeURIComponent(uid)}`, {
+        method: "DELETE", headers,
+    });
+    if (!response.ok) throw new Error(`Account deletion failed (${response.status}).`);
 }
 
 export function subscribeToTotalUsers(callback: (count: number) => void) {
@@ -128,11 +99,10 @@ export function subscribeToTotalUsers(callback: (count: number) => void) {
     // Poll every 30 seconds instead of real-time snapshot for a count display.
     const fetchCount = async () => {
         try {
-            const { getCountFromServer } = await import("firebase/firestore");
             const countSnap = await getCountFromServer(collection(db, "users"));
             callback(countSnap.data().count);
-        } catch (e) {
-            console.warn("Failed to get user count:", e);
+        } catch {
+            console.warn("Student count unavailable");
         }
     };
 

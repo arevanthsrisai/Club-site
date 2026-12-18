@@ -241,3 +241,24 @@ test('normalizeFormPayload caps field count', () => {
     const res = normalizeFormPayload({ title: 'F', fields });
     assert.ok(!res.ok);
 });
+
+test('standalone forms, attendance, limits and safe IDs', () => {
+    const f = {title:'RSVP', fields:[{id:'yes', type:'terms', label:'I agree', required:true}]};
+    assert.equal(normalizeFormPayload(f).value.eventId, null);
+    assert.equal(normalizeFormPayload({...f,kind:'attendance',allowMultiple:true}).value.allowMultiple,false);
+    for (const submissionLimit of [-1,0,1.5,'5']) assert.equal(normalizeFormPayload({...f,submissionLimit}).ok,false);
+    for (const id of ['__proto__','constructor','a.b','a/b']) assert.equal(normalizeFormPayload({...f,fields:[{...f.fields[0],id}]}).ok,false);
+    assert.ok(validateSubmission(f,{yes:false}).yes);
+});
+
+test('sections and hidden branches cannot inject values or trigger nested questions', () => {
+    const fields = [{id:'section',type:'section',label:'Details'}, {id:'opt',type:'checkbox',label:'Attend?'},
+        {id:'t',type:'time',required:true,label:'When?',condition:{fieldId:'opt',equals:'true'}},
+        {id:'why',type:'longText',required:true,label:'Reason',condition:{fieldId:'t',equals:'10:30'}}];
+    assert.ok(normalizeFormPayload({title:'Check in',fields}).ok);
+    assert.deepEqual(validateSubmission({fields},{opt:false,t:'10:30'}),{});
+    assert.deepEqual(persistableAnswers(fields,{section:'attack',opt:false,t:'10:30'}),{opt:false});
+    assert.ok(validateSubmission({fields},{opt:true,t:'24:00'}).t);
+    assert.ok(validateSubmission({fields},{opt:true,t:'10:30'}).why);
+    assert.equal(normalizeFormPayload({title:'Bad',fields:fields.reverse()}).ok,false);
+});

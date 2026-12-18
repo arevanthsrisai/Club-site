@@ -118,8 +118,8 @@ export async function POST(request: Request) {
             try {
                 const { deleteObjectPermanent } = await import("@/lib/objectStorage");
                 await deleteObjectPermanent(config, key);
-            } catch (cleanupErr) {
-                console.error("[image-stash] Could not roll back an unindexed upload:", cleanupErr);
+            } catch {
+                console.error("[image-stash] Could not roll back an unindexed upload.");
             }
             throw err;
         }
@@ -146,8 +146,7 @@ export async function POST(request: Request) {
         if (err instanceof ImageUploadError) {
             return NextResponse.json({ error: err.message }, { status: err.status });
         }
-        console.error("[image-stash] Upload failed:", err);
-        const message = err instanceof Error ? err.message : "Upload failed";
-        return NextResponse.json({ error: message }, { status: 500 });
+        console.error("[image-stash] Upload failed.");
+        return NextResponse.json({ error: "Upload failed. Please try again." }, { status: 500 });
     }
 }
