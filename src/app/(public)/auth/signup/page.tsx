@@ -92,7 +92,7 @@ export default function SignupPage() {
 
     return (
         <div className="min-h-screen flex items-center justify-center pt-24 pb-12 px-4">
-            <div className="w-full max-w-md bg-black/50 backdrop-blur-xl border border-white/10 rounded-2xl p-8 shadow-2xl relative overflow-hidden">
+            <div className="auth-sheet w-full max-w-md bg-black/50 backdrop-blur-xl border border-white/10 rounded-2xl p-8 shadow-2xl relative overflow-hidden">
                 {/* Background Glow */}
                 <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-red-500 to-orange-500"></div>
 

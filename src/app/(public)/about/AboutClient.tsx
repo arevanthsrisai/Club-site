@@ -35,13 +35,15 @@ export default function AboutClient({ team, roles }: AboutClientProps) {
     return (
         <div className="about-section min-h-screen pt-32 md:pt-36 pb-20 relative z-[1]">
 
-            {/* SR-only page heading for screen readers */}
-            <h1 className="sr-only">About ReLU — Core Team &amp; Founders</h1>
+            <header className="story mx-auto max-w-7xl px-5">
+                <h1>Inside ReLU</h1>
+                <p>At Amrita Amaravati, students learn machine learning and algorithms together. Meet the people behind our workshops, hackathons and talks.</p>
+            </header>
 
             {/* CORE TEAM — interactive cards */}
             {coreTeam.length > 0 && (
                 <>
-                    <h2 className="public-title mb-10">
+                    <h2 className="section-title mb-8">
                         Core Team
                     </h2>
                     <div className="max-w-7xl mx-auto px-4 mb-16">

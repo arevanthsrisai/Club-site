@@ -39,6 +39,39 @@ for (const width of [320,360,390,430,768,1024,1366,1920,2560]){await p.setViewpo
 if(over.length || !res.ok() || errs.length) failures++;
 console.log(route||'dashboard',res.status(),over,'errors:',errs.length);
 errs.length=0;
+if(route==='events/new'){
+    const selector = p.getByRole('combobox',{name:'Event type',exact:true});
+    await selector.selectOption({label:'Hackathon'});
+    assert.equal(await selector.inputValue(),'hackathon');
+    const title = `Sprint ${run}`;
+    await p.locator('#event-title').fill(title);
+    if (dir) {
+        for (const width of [390,1366]) {
+            await p.setViewportSize({width,height:900});
+            await selector.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+            await p.screenshot({path:dir+`admin-hackathon-${width}.png`,animations:'disabled'});
+        }
+    }
+    const saved = p.waitForResponse(r => r.url() === origin+'/api/admin/events/create');
+    await p.getByRole('button',{name:'Create Event',exact:true}).click();
+    const response = await saved;
+    assert.equal(response.status(),200);
+    const {eventId} = await response.json();
+    const draft = db.doc('event_drafts/'+eventId);
+    assert.equal((await draft.get()).get('eventType'),'hackathon');
+    await p.waitForURL(u=>u.pathname.endsWith('/events'));
+    await p.goto(base+'/events/'+eventId);
+    await selector.waitFor();
+    assert.equal(await selector.inputValue(),'hackathon');
+    await p.locator('#event-title').fill(title+' edited');
+    const updated = p.waitForResponse(r => r.url() === origin+'/api/admin/events' && r.request().postDataJSON().action==='edit');
+    await p.getByRole('button',{name:'Update Event',exact:true}).click();
+    assert.equal((await updated).status(),200);
+    await p.waitForURL(u=>u.pathname.endsWith('/events'));
+    assert.equal((await draft.get()).get('eventType'),'hackathon');
+    assert.equal((await draft.get()).get('title'),title+' edited');
+    console.log('PASS Hackathon draft creation, reopening and editing');
+}
 if(route==='doomsday'){
 await p.getByRole('button',{name:'Archive student profiles'}).click({timeout:4000});await p.getByRole('button',{name:'Preview impact'}).click();await p.getByRole('timer').waitFor({timeout:5000});assert.ok(await p.getByRole('button',{name:'Apply change'}).isDisabled());await p.getByRole('button',{name:'Cancel'}).click();console.log('PASS protected review and cancel');}
 }

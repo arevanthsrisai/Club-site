@@ -2,11 +2,13 @@
 
 import { useState, useEffect } from "react";
 import Image from "next/image";
+import { EVENT_LABELS, eventTypeOf } from '@/lib/eventTypes';
+import EventGallery from "@/components/gallery/EventGallery";
 import EventActions from '@/components/public/EventActions';
 import { effectiveEvent, subscribeToEvent } from "@/services/events";
 import { subscribeToEventGallery } from "@/services/gallery";
 import { Event, GalleryImage } from "@/types";
-import { Calendar, Clock, MapPin, Play, Image as ImageIcon, ArrowLeft, Star, Loader2 } from "lucide-react";
+import { Calendar, Clock, MapPin, Image as ImageIcon, ArrowLeft, Star, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import Markdown from "@/components/ui/Markdown";
@@ -70,9 +72,9 @@ export default function EventDetailPage() {
                 </Link>
 
                 {/* Hero Section */}
-                <div className="relative flex items-end pt-28 w-full min-h-[20rem] md:min-h-[26rem] rounded-3xl overflow-hidden mb-12 shadow-2xl shadow-blue-900/20">
+                <div className="event-cover relative flex items-end pt-28 w-full min-h-[20rem] md:min-h-[26rem] rounded-3xl overflow-hidden mb-12 shadow-2xl shadow-blue-900/20">
                     <Image
-                        src={event.image || "/images/event-placeholder.jpg"}
+                        src={event.image || "/images/banner.png"}
                         alt={event.title}
                         fill
                         sizes="min(calc(100vw - 32px), 1152px)"
@@ -82,6 +84,7 @@ export default function EventDetailPage() {
                     <div className="absolute inset-0 bg-gradient-to-t from-black via-black/75 to-transparent" />
 
                     <div className="relative p-5 md:p-12 w-full">
+                        <span className="type-chip mb-3">{EVENT_LABELS[eventTypeOf(event.eventType)]}</span>
                         <h1 className="text-3xl sm:text-4xl md:text-6xl font-bold text-white mb-4 leading-tight">{event.title}</h1>
 
                         <div className="flex flex-wrap gap-2 md:gap-6">
@@ -159,42 +162,7 @@ export default function EventDetailPage() {
                             <ImageIcon className="text-yellow-400" /> Event Gallery
                         </h2>
 
-                        <div className="columns-1 md:columns-2 lg:columns-3 gap-4 space-y-4">
-                            {gallery.map((media) => (
-                                <div key={media.id} className="relative group break-inside-avoid rounded-xl overflow-hidden bg-white/5 border border-white/10">
-                                    {/* Handle Video vs Image */}
-                                    {media.type === 'video' ? (
-                                        <div className="relative aspect-video">
-                                            {/* Poster frame (generated server-side and stored in B2)
-                                                so paused videos look intentional instead of black. */}
-                                            <video
-                                                src={media.src}
-                                                poster={media.thumbnailKey ? `/api/gallery/media?key=${encodeURIComponent(media.thumbnailKey)}` : undefined}
-                                                controls
-                                                preload="none"
-                                            aria-label={media.alt || `${event.title} video`}
-                                                className="w-full h-full object-cover"
-                                            />
-                                            <div className="absolute top-2 right-2 bg-black/50 px-2 py-1 rounded text-xs text-white flex items-center gap-1 pointer-events-none">
-                                                <Play size={10} /> Video
-                                            </div>
-                                        </div>
-                                    ) : (
-                                        <div className="relative w-full">
-                                            <Image
-                                                src={media.src}
-                                                alt={media.alt || "Event Image"}
-                                                width={0}
-                                                height={0}
-                                                sizes="(max-width: 767px) calc(100vw - 32px), (max-width: 1023px) calc((100vw - 48px) / 2), (max-width: 1184px) calc((100vw - 64px) / 3), 374px"
-                                                loading="lazy"
-                                                className="w-full h-auto motion-safe:hover:scale-[1.02] transition-transform duration-200"
-                                            />
-                                        </div>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
+                        <EventGallery items={gallery} />
                     </div>
                 )}
 

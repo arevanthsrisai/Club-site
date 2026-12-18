@@ -1,4 +1,7 @@
+import type { EventType } from '../lib/eventTypes';
+
 export interface Event {
+    eventType?: EventType;
     id: string;
     title: string;
     date: string;

@@ -1,6 +1,19 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as policy from '../src/lib/registrationCapacity.ts';
+import { EVENT_TYPES, EVENT_LABELS, eventTypeOf } from '../src/lib/eventTypes.ts';
+
+test('Hackathon is selectable and legacy events remain General', () => {
+    assert.ok(EVENT_TYPES.includes('hackathon'));
+    assert.equal(EVENT_LABELS[eventTypeOf('hackathon')], 'Hackathon');
+    for (const type of EVENT_TYPES) {
+        assert.equal(eventTypeOf(type), type);
+        assert.ok(EVENT_LABELS[type].trim());
+    }
+    for (const missing of [undefined, null, '', 'unknown', 'constructor']) {
+        assert.equal(eventTypeOf(missing), 'general');
+    }
+});
 
 test('cancelled seats are released, forming teams reserve minimum', () => {
     assert.equal(policy.countActiveParticipants([{status:'cancelled'},{status:'forming',participantIds:['leader']}],3),3);

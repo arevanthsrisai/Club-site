@@ -9,7 +9,7 @@ import Link from "next/link";
 import { subscribeToPublicForms } from "@/services/forms";
 import { computeAvailability, AVAILABILITY_MESSAGE, FORM_LIMITS } from "@/lib/forms";
 import type { Form } from "@/types/forms";
-import PageHeader from "@/components/ui/PageHeader";
+
 import { ClipboardList, CalendarClock, Users, ChevronRight, Loader2, FileQuestion, WifiOff } from "lucide-react";
 
 export default function FormsPage() {
@@ -26,11 +26,11 @@ export default function FormsPage() {
     }, []);
 
     return (
-        <div className="min-h-screen px-4 pb-16 sm:px-6 lg:px-8">
-            <PageHeader
-                title="Forms"
-                subtitle="Sign-ups, surveys and registrations currently open."
-            />
+        <div className="min-h-screen max-w-4xl mx-auto px-4 pt-32 pb-16 sm:px-6 lg:px-8">
+            <header className="text-center mb-10">
+                <h1 className="public-title">Forms</h1>
+                <p className="text-slate-300 mt-4">Sign-ups, surveys and registrations currently open.</p>
+            </header>
 
             {loading ? (
                 <div className="py-16 flex flex-col items-center gap-3 text-gray-400">
@@ -53,7 +53,7 @@ export default function FormsPage() {
                         const availability = computeAvailability(form);
                         const open = availability === "open";
                         return (
-                            <li key={form.id}>
+                            <li key={form.id} data-reveal>
                                 <Link
                                     href={`/forms/${form.id}`}
                                     className="group block rounded-2xl border border-white/10 bg-black/30 p-5 sm:p-6 transition-colors hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"

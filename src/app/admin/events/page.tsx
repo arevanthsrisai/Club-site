@@ -4,6 +4,7 @@ import {useAccess} from "@/components/admin/Workspace";
 import Link from "@/components/admin/Workspace";
 import { useState, useEffect, useMemo } from "react";
 import { getEventRegistrationCounts, Event, createEvent, deleteEvent, manageEvent, effectiveEvent } from "@/lib/api";
+import { EVENT_LABELS, eventTypeOf } from '@/lib/eventTypes';
 import { Plus, Edit2, Trash2, Copy, RefreshCw, Users, Calendar, Search, AlertCircle } from "lucide-react";
 import PageHeader from "@/components/ui/PageHeader";
 import { useRouter } from "next/navigation";
@@ -69,7 +70,7 @@ export default function EventsAdmin() {
         return events.filter(e => {
             if (statusFilter !== "all" && e.status !== statusFilter) return false;
             if (regFilter !== "all" && (e.registrationStatus || "upcoming") !== regFilter) return false;
-            if (search && !`${e.title} ${e.venue ?? ""}`.toLowerCase().includes(search)) return false;
+            if (search && !`${e.title} ${EVENT_LABELS[eventTypeOf(e.eventType)]} ${e.venue ?? ""}`.toLowerCase().includes(search)) return false;
             return true;
         });
     }, [events, search, statusFilter, regFilter]);
@@ -170,7 +171,7 @@ export default function EventsAdmin() {
                         <input
                             type="search"
                             aria-label="Search events"
-                            placeholder="Search event title or venue…"
+                            placeholder="Search title, type or venue…"
                             className={`w-full bg-black/40 border border-white/10 rounded-lg px-4 py-2.5 pl-9 text-sm text-white focus:border-blue-500 outline-none`}
                             value={searchInput}
                             onChange={e => setSearchInput(e.target.value)}
@@ -214,7 +215,7 @@ export default function EventsAdmin() {
                                 <tr key={event.id} className="hover:bg-white/5 transition-colors">
                                     <td className="p-4 font-medium text-white">
                                         {event.title}
-                        <p className="text-xs text-blue-300 capitalize">{event.publication || "published"}</p>
+                                        <p className="text-xs text-blue-300 capitalize">{EVENT_LABELS[eventTypeOf(event.eventType)]} · {event.publication || "published"}</p>
                                         {event.venue && <p className="text-xs text-gray-500 mt-0.5">{event.venue}</p>}
                                     </td>
                                     <td className="p-4 text-gray-300">{event.date}</td>

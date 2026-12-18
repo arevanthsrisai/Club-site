@@ -1,4 +1,5 @@
 "use client";
+import { EVENT_TYPES, EVENT_LABELS, eventTypeOf } from '@/lib/eventTypes';
 
 import { useWorkspace } from "@/components/admin/Workspace";
 
@@ -40,6 +41,7 @@ export default function EventForm({ initialData, isEdit = false }: EventFormProp
             rules:initialData?.rules || '', eligibleClasses:initialData?.eligibleClasses || [],
             maxTeams:initialData?.maxTeams ?? null, requireApproval:!!initialData?.requireApproval,
             requireVerified:!!initialData?.requireVerified,
+            eventType: eventTypeOf(initialData?.eventType),
             title: initialData?.title || "",
             date: initialData?.date || "",
             time: initialData?.time || "",
@@ -145,6 +147,14 @@ export default function EventForm({ initialData, isEdit = false }: EventFormProp
                     currentImage={formData.image}
                     onUpload={(url) => setFormData(prev => ({ ...prev, image: url }))}
                 />
+            </div>
+
+            <div>
+                <label htmlFor="event-type" className="block text-sm font-bold text-gray-300 mb-2">Event type</label>
+                <select id="event-type" name="eventType" className="w-full rounded-lg border p-3" value={formData.eventType}
+                    onChange={e => setFormData({ ...formData, eventType: eventTypeOf(e.currentTarget.value) })}>
+                    {EVENT_TYPES.map(type => <option key={type} value={type}>{EVENT_LABELS[type]}</option>)}
+                </select>
             </div>
 
             <div>

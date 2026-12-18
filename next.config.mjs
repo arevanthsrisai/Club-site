@@ -1,6 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
     output: "standalone",
+    // Parent workspaces may also contain lockfiles. Keep the standalone entry at its expected root.
+    outputFileTracingRoot: import.meta.dirname,
+    turbopack: { root: import.meta.dirname },
     // Keep sharp as a runtime dependency (not bundled) so its native binaries
     // are traced/copied verbatim into the standalone output. Bundling sharp
     // drops the platform-specific libvips DLLs, breaking dlopen on Windows.

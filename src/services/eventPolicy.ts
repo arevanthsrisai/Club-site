@@ -1,5 +1,6 @@
 import type { EventPolicy } from '@/lib/registrationCapacity';
 import { z } from 'zod';
+import { EVENT_TYPES } from '@/lib/eventTypes';
 import { storedDateToInput, storedTimeToInput } from '@/lib/dateUtils';
 
 declare module '@/types' {
@@ -14,6 +15,7 @@ declare module '@/types' {
 const moment = z.number().int().positive().max(8640000000000000).nullable().optional();
 const limit = z.number().int().positive().max(100000).nullable().optional();
 const fields = z.object({
+    eventType:z.enum(EVENT_TYPES).default('general'),
     title:z.string().trim().min(1).max(200), date:z.string().max(80), time:z.string().max(80).optional(),
     venue:z.string().max(500).optional(), description:z.string().max(5000).optional(),
     fullDescription:z.string().max(50000).optional(), details:z.array(z.string().max(2000)).max(100).optional(),

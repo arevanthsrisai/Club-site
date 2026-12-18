@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { connection } from "next/server";
 import localFont from "next/font/local";
 import "./globals.css";
+import "./experience.css";
+import Motion from "@/components/ui/Motion";
 import { APP_METADATA } from "@/lib/constants";
 import Providers from "./providers";
 
@@ -51,6 +53,7 @@ export default async function RootLayout({
     return (
         <html lang="en">
             <body className={`${outfit.variable} ${spaceGrotesk.variable} font-sans`}>
+                <Motion />
                 <Providers>
                     {children}
                 </Providers>

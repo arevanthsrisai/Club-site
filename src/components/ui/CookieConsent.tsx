@@ -32,9 +32,10 @@ export default function CookieConsent() {
         }
         if (consent === "declined") return;
 
-        // Short delay so the banner doesn't flash in during page load
-        const timer = setTimeout(() => setVisible(true), 1500);
-        return () => clearTimeout(timer);
+        // Present the choice as soon as local preferences are known, not after
+        // the visitor has already started interacting with the page.
+        const frame = requestAnimationFrame(() => setVisible(true));
+        return () => cancelAnimationFrame(frame);
     }, []);
 
     const handleAccept = () => {

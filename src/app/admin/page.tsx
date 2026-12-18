@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link, {useAccess} from "@/components/admin/Workspace";
+import Metric from "@/components/admin/Metric";
 import RecentWork from "@/components/admin/RecentWork";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/components/ui/Toast";
@@ -142,7 +143,7 @@ function MetricCard({
     return (
         <Link
             href={href}
-            className="group surface p-4 sm:p-5 hover:bg-white/10 hover:border-blue-400/40 transition-colors focus-visible:ring-2 focus-visible:ring-blue-400 outline-none"
+            className="metric group surface p-4 sm:p-5 hover:bg-white/10 hover:border-blue-400/40 transition-colors focus-visible:ring-2 focus-visible:ring-blue-400 outline-none"
             aria-label={`${title}: ${loading ? "loading" : value ?? 0}`}
         >
             <div className="flex items-center justify-between mb-3">
@@ -154,7 +155,7 @@ function MetricCard({
             {loading || value == null ? (
                 <span className="block h-8 w-16 bg-white/10 rounded animate-pulse" aria-hidden="true" />
             ) : (
-                <span className="block text-3xl font-bold text-white leading-none">{value}</span>
+                <Metric key={value} value={value} />
             )}
             <span className="block mt-2 text-xs uppercase tracking-wider text-gray-400 font-semibold">{title}</span>
             {note && <span className="block mt-1 text-[11px] text-gray-500">{note}</span>}

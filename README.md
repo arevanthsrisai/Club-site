@@ -52,6 +52,12 @@ Sign in through the normal login page. Successful staff login resolves the desti
 
 Doomsday requires the active CTO, the matching session and a sign-in within five minutes. Review the proposed IDs before typing the confirmation. A plan expires in two minutes. Archive is not account suspension or a backup. Check the audit log before retrying a failed request. Test both transfer and recovery in staging, with a verified successor and an existing Activator role.
 
+## Event types
+
+In the staff workspace, open Events and create or edit an event. **Event type** offers General, Workshop, Tech talk and Hackathon. The public Events page can filter by type and both lists can search by type name. A Hackathon may be solo or team-based: configure team size, capacity, registration dates and approval separately. Changing the type does not change those settings or publish a draft.
+
+`src/lib/eventTypes.ts` defines the shared labels and allowed values. Stored `eventType` values are `general`, `workshop`, `talk` and `hackathon`. Existing events without the field appear as General and need no migration. The API rejects unsupported types. The emulator scenarios check persistence from draft through archival, and the browser test saves and reopens a Hackathon draft.
+
 ## Quality gates
 
 ```sh

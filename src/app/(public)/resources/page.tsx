@@ -1,3 +1,4 @@
+import ResourceSearch from "@/components/public/ResourceSearch";
 import ResourceCard from "@/components/ui/ResourceCard";
 import { ResourceCategory } from "@/types";
 import ResourceCategoryTabs from "@/components/public/ResourceCategoryTabs";
@@ -52,11 +53,11 @@ export default async function ResourcesPage({
             {/* Grid */}
             <div className="max-w-[1400px] mx-auto px-4 sm:px-6">
                 {resources.length > 0 ? (
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    <ResourceSearch key={activeCategory} index={resources.map(r => `${r.title} ${r.description || ""}`)}>
                         {resources.map((resource) => (
                             <ResourceCard key={resource.id} resource={resource} />
                         ))}
-                    </div>
+                    </ResourceSearch>
                 ) : (
                     <div className="text-center py-20 bg-white/5 rounded-2xl border border-white/10">
                         <p className="text-xl text-gray-400">No {displayTitle.toLowerCase()} available yet.</p>

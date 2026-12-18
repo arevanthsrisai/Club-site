@@ -26,9 +26,23 @@ interface FormRendererProps {
 }
 
 export default function FormRenderer({ form, values, errors, onValueChange, onBlur, disabled }: FormRendererProps) {
+    const fields = visibleFields(form.fields,values);
+    const required = fields.filter(field => field.required && field.type !== 'section');
+    const answered = required.filter(field => {
+        const value = values[field.id];
+        if (Array.isArray(value)) return value.length > 0;
+        if (typeof value === 'boolean') return value;
+        return value != null && String(value).trim() !== '';
+    }).length;
     return (
-        <div className="space-y-6" role="group" aria-label="Form fields">
-            {visibleFields(form.fields,values).map(field => field.type === "section" ? <div className="border-t border-white/20 pt-5" key={field.id}><h2 className="text-xl font-bold text-white break-words">{field.label}</h2><p className="text-sm text-gray-400">{field.helpText}</p></div> : (
+        <div className="question-list space-y-6" role="group" aria-label="Form fields">
+            {required.length > 1 && <div className="answer-progress">
+                <label><span>Required questions answered</span><span>{answered} / {required.length}</span>
+                    <progress className="sr-only" max={required.length} value={answered}/>
+                </label>
+                <div aria-hidden="true"><span style={{transform:`scaleX(${answered/required.length})`}}/></div>
+            </div>}
+            {fields.map(field => field.type === "section" ? <div className="border-t border-white/20 pt-5" key={field.id}><h2 className="text-xl font-bold text-white break-words">{field.label}</h2><p className="text-sm text-gray-400">{field.helpText}</p></div> : (
                 <FieldInput
                     key={field.id}
                     formId={form.id} field={field}

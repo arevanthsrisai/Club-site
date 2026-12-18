@@ -21,7 +21,7 @@ export default function ResourceCard({ resource }: { resource: Resource }) {
         ? href || '/images/event-placeholder.jpg'
         : resource.thumbnailUrl || "/images/event-placeholder.jpg"; // Fallback if no thumbnail
 
-    const cardClass = "surface relative flex h-full flex-col overflow-hidden";
+    const cardClass = "resource-card surface relative flex h-full flex-col overflow-hidden";
 
     return (
         <a

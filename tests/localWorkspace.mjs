@@ -139,19 +139,22 @@ await expect(await call(cto,roles,{action:'revoke',uid:reviewer.uid}),200);
 await expect(await call(reviewer,page,null,'GET'),404);
 await expect(await call(cto,roles,{action:'delete',id:roleId}),200);
 console.log('PASS custom reviewer, restricted export/delete, revocation, occupied role');
-const event={title:'Lifecycle',date:'2030-01-01',status:'upcoming',registrationStatus:'closed',publication:'draft'};
+const event={title:'Lifecycle',eventType:'hackathon',date:'2030-01-01',status:'upcoming',registrationStatus:'closed',publication:'draft'};
 const create='/api/admin/events/create';
 await expect(await call(limited,create,{event}),403);
+await expect(await call(cto,create,{event:{...event,eventType:'invalid'}}),400);
 const created=await (await expect(await call(cto,create,{event}),200)).json();
 const publish=(publication)=>call(cto,'/api/admin/events',{action:'edit',eventId:created.eventId,event:{...event,publication}});
 for(const phase of ['draft','published','archived']) {
     if(phase!=='draft') await expect(await publish(phase),200);
+    const collection = phase==='published' ? 'events' : 'event_drafts';
+    assert.equal((await db.doc(`${collection}/${created.eventId}`).get()).get('eventType'),'hackathon');
     assert.equal((await db.doc('events/'+created.eventId).get()).exists,phase==='published');
     assert.equal((await db.doc('event_drafts/'+created.eventId).get()).exists,phase!=='published');
 }
 await expect(await call(cto,'/api/admin/events',{action:'delete',eventId:created.eventId}),200);
 for(const formId of [created.registrationFormId,created.feedbackFormId]) await expect(await call(cto,'/api/admin/forms/delete',{id:formId}),200);
-console.log('PASS draft isolation, publication, archive, event and linked draft form deletion');
+console.log('PASS Hackathon type validation and persistence, draft isolation, publication, archive, event and linked draft form deletion');
 await db.doc('admins/'+limited.uid).update({status:'suspended'});
 await expect(await call(limited,page,null,'GET'),404);
 await db.doc('admins/'+limited.uid).update({status:'active'});

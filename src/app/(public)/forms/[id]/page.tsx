@@ -169,13 +169,13 @@ export default function PublicFormPage() {
     );
 
     return (
-        <div className="px-4 pb-20 pt-8 sm:px-6">
+        <div className="mx-auto max-w-3xl px-4 pb-20 pt-28 sm:px-6">
             <Link href="/forms" className="inline-flex items-center gap-2 text-sm text-gray-400 hover:text-white transition-colors mb-6">
                 <ArrowLeft size={16} aria-hidden="true" /> All forms
             </Link>
 
             <div className="mx-auto max-w-2xl">
-                <div className="rounded-3xl border border-white/10 bg-black/30 p-5 sm:p-8">
+                <div className="response-sheet rounded-3xl border border-white/10 bg-black/30 p-5 sm:p-8">
                     <form onSubmit={handleSubmit} noValidate>
                         <h1 className="text-2xl font-bold text-white">{form.title}</h1>
                         {form.description && <p className="mt-2 text-sm text-gray-400 whitespace-pre-wrap">{form.description}</p>}

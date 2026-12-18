@@ -274,7 +274,7 @@ function ProfileContent() {
             )}
 
             {/* Page header */}
-            <div className="flex justify-between items-center mb-8 gap-4">
+            <div className="profile-title flex flex-wrap justify-between items-center mb-8 gap-4">
                 <h1 className="text-3xl font-bold text-white">Your Profile</h1>
                 <button
                     onClick={() => signOut().then(() => router.push("/"))}
@@ -284,7 +284,7 @@ function ProfileContent() {
                 </button>
             </div>
 
-            <div className="bg-white/5 border border-white/10 rounded-2xl relative overflow-hidden shadow-xl shadow-black/20">
+            <div className="profile-sheet bg-white/5 border border-white/10 rounded-2xl relative overflow-hidden shadow-xl shadow-black/20">
                 {/* Decorative background */}
                 <div className="absolute top-0 right-0 w-64 h-64 bg-blue-500/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2 pointer-events-none" aria-hidden="true"></div>
 

@@ -45,7 +45,7 @@ export default function TeamMemberCard({
             onClick={onOpen}
             aria-haspopup="dialog"
             aria-label={`View contact details for ${member.name}`}
-            className="group relative h-full w-full max-w-sm text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded-2xl"
+            className="team-tile group relative h-full w-full max-w-sm text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded-2xl"
         >
             <div className="surface flex h-full flex-col items-center p-6 transition-colors group-hover:border-blue-400/50 group-hover:bg-white/10">
                 <div className="relative w-24 h-24 mb-4">

@@ -1,4 +1,5 @@
 "use client";
+import { EVENT_TYPES, EVENT_LABELS, eventTypeOf } from '@/lib/eventTypes';
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
@@ -26,6 +27,7 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
 
     const [source, setEvents] = useState<Event[]>(initialEvents);
     const [events, setVisible] = useState<Event[]>(initialEvents);
+    const [typeFilter,setTypeFilter] = useState('all');
     const [sort,setSort] = useState('featured');
     useEffect(() => {
         const tick = () => setVisible(source.map(effectiveEvent));
@@ -71,17 +73,19 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
         return events
 
         .filter((event) => {
+            if (typeFilter !== 'all' && eventTypeOf(event.eventType) !== typeFilter) return false;
             if (filter === "all") return true;
 
             return event.status === filter;
         })
         .filter((event) => !q
+            || EVENT_LABELS[eventTypeOf(event.eventType)].toLowerCase().includes(q)
             || event.title.toLowerCase().includes(q)
             || (event.description || "").toLowerCase().includes(q)
             || (event.venue || "").toLowerCase().includes(q))
         .sort((a, b) => sort === 'title' ? a.title.localeCompare(b.title) : sort === 'earliest' ? time(a.date)-time(b.date) : sort === 'latest' ? time(b.date)-time(a.date) : STATUS_ORDER[a.status] - STATUS_ORDER[b.status]
             || (a.status === "past" ? time(b.date) - time(a.date) : time(a.date) - time(b.date)));
-    }, [events, filter, q, sort]);
+    }, [events, filter, q, sort, typeFilter]);
 
     // Initial check when selecting an event
 
@@ -391,7 +395,11 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
             </div>
 
             {/* Filters */}
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-8 max-w-3xl mx-auto">
+            <div className="event-tools">
+                <select aria-label="Event type" value={typeFilter} onChange={e=>setTypeFilter(e.currentTarget.value)}>
+                    <option value="all">All types</option>
+                    {EVENT_TYPES.map(type => <option value={type} key={type}>{EVENT_LABELS[type]}</option>)}
+                </select>
                 <select aria-label="Sort events" className="min-h-11 rounded-xl bg-zinc-900 px-3" value={sort} onChange={e => setSort(e.target.value)}>
                     <option value="featured">Live first</option><option value="earliest">Earliest</option><option value="latest">Latest</option><option value="title">Title A–Z</option>
                 </select>
@@ -434,35 +442,36 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                     )}
                 </div>
             </div>
-            {(query || filter !== "all") && (
+            {(query || filter !== "all" || typeFilter !== "all") && (
                 <p className="text-center text-sm text-gray-500 mb-6" role="status">
                     {filteredEvents.length} {filteredEvents.length === 1 ? "event" : "events"} found
                 </p>
             )}
 
             {/* Events Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 max-w-7xl mx-auto">
+            <div key={`${filter}-${sort}-${typeFilter}`} className="event-grid grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-7xl mx-auto">
                 {filteredEvents.map((event) => (
                     <button
                         type="button"
                         key={event.id}
                         aria-haspopup="dialog"
                         onClick={() => { setRegistrationError(""); setSelectedEvent(event); }}
-                        aria-label={`View details of ${event.title}`}
-                        className="group text-left bg-white/5 border border-white/10 rounded-2xl overflow-hidden hover:border-blue-500/50 transition-colors hover:bg-white/10 cursor-pointer flex flex-col h-full focus-visible:ring-2 focus-visible:ring-blue-400"
+                        aria-label={`View details of ${event.title} · ${EVENT_LABELS[eventTypeOf(event.eventType)]}`}
+                        className="event-card group text-left bg-white/5 border border-white/10 rounded-2xl overflow-hidden hover:border-blue-500/50 transition-colors hover:bg-white/10 cursor-pointer flex flex-col h-full focus-visible:ring-2 focus-visible:ring-blue-400"
                     >
                         {/* Image */}
-                        <div className="relative h-48 w-full overflow-hidden">
+                        <div className="event-art relative h-48 w-full overflow-hidden">
                             <Image
-                                src={event.image || "/images/event-placeholder.jpg"}
+                                src={event.image || "/images/banner.png"}
                                 alt={event.title}
                                 fill
                                 sizes="(max-width: 767px) calc(100vw - 32px), (max-width: 1023px) calc((100vw - 64px) / 2), (max-width: 1312px) calc((100vw - 96px) / 3), 406px"
                                 className="object-cover transition-transform duration-500 group-hover:scale-110"
                             />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/80 to-transparent" />
+                            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/45 to-transparent" />
+                            <span className="type-chip absolute top-3 left-3">{EVENT_LABELS[eventTypeOf(event.eventType)]}</span>
                             <div className="absolute bottom-4 left-4 right-4">
-                                <h3 className="text-xl font-bold text-white mb-2 line-clamp-1">{event.title}</h3>
+                                <h3 className="text-xl font-bold text-white mb-2 line-clamp-2">{event.title}</h3>
                                 <div className="flex items-center gap-4 text-sm text-gray-300">
                                     <span className="flex items-center gap-1.5">
                                         <Calendar size={14} className="text-blue-400" />
@@ -480,7 +489,7 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                         </div>
 
                         {/* Content */}
-                        <div className="p-6 flex flex-col flex-grow">
+                        <div className="p-5 flex flex-col flex-grow w-full">
                             <p className="text-gray-400 text-sm line-clamp-3 mb-6 flex-grow">
                                 {event.description}
                             </p>
@@ -520,7 +529,7 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                         {/* Modal Image */}
                         <div className="relative flex min-h-56 w-full items-end pt-16 sm:min-h-64">
                             <Image
-                                src={selectedEvent.image || "/images/event-placeholder.jpg"}
+                                src={selectedEvent.image || "/images/banner.png"}
                                 alt={selectedEvent.title}
                                 fill
                                 sizes="min(calc(100vw - 32px), 768px)"
@@ -529,6 +538,7 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                             <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] via-black/75 to-black/25" />
 
                             <div className="relative w-full p-5 sm:p-8">
+                                <span className="type-chip mb-2">{EVENT_LABELS[eventTypeOf(selectedEvent.eventType)]}</span>
                                 <h2 id="event-modal-title" className="text-2xl sm:text-3xl font-bold text-white mb-2">{selectedEvent.title}</h2>
                                 <div className="flex flex-wrap gap-2 text-gray-200">
                                     <span className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-full text-sm">

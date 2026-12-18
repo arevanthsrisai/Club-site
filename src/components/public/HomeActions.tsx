@@ -12,9 +12,9 @@ export function JoinLink() {
     // This CTA needs session presence, not another profile and tenure lookup.
     const [signedIn, setSignedIn] = useState<boolean | null>(null);
     useEffect(() => onAuthStateChanged(auth, (user) => setSignedIn(Boolean(user))), []);
-    if (signedIn === null) return <span aria-hidden="true" className="min-h-12 min-w-40" />;
+    if (signedIn === null) return <span aria-hidden="true" className="min-h-11 min-w-28" />;
     if (signedIn) return null;
-    return <Link href="/auth/signup" className="btn btn-lg text-cyan-200 hover:bg-cyan-400/10">Join the Family</Link>;
+    return <Link href="/auth/signup" className="btn btn-md text-cyan-200 hover:bg-cyan-400/10">Join the Family</Link>;
 }
 
 type EventPreview = Pick<Event, "id" | "status" | "date" | "title" | "venue">;
