@@ -100,7 +100,7 @@ export async function getEvent(id: string): Promise<Event | null> {
         const docRef = doc(db, "events", id);
         const docSnap = await getDoc(docRef);
         if (docSnap.exists() && isPublished(docSnap.data())) {
-            return { id: docSnap.id, ...docSnap.data() } as Event;
+            return { ...fromFirestore(docSnap.data()), id: docSnap.id } as Event;
         }
         return null;
     } catch (error) {
@@ -128,15 +128,15 @@ export async function getAttendanceCode(eventId: string): Promise<{ code: string
     return { code: data.code || null, sessionId: data.sessionId || null };
 }
 
-export function subscribeToEvent(id: string, callback: (event: Event | null) => void) {
+export function subscribeToEvent(id: string, callback: (event: Event | null) => void, onError?: (error: import('firebase/firestore').FirestoreError) => void) {
     const docRef = doc(db, "events", id);
     return onSnapshot(docRef, (docSnap) => {
         if (docSnap.exists() && isPublished(docSnap.data())) {
-            callback({ id: docSnap.id, ...docSnap.data() } as Event);
+            callback({ ...docSnap.data(), id: docSnap.id } as Event);
         } else {
             callback(null);
         }
-    });
+    }, onError);
 }
 
 import { Feedback } from "@/types";

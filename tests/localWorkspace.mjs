@@ -151,10 +151,27 @@ for(const phase of ['draft','published','archived']) {
     assert.equal((await db.doc(`${collection}/${created.eventId}`).get()).get('eventType'),'hackathon');
     assert.equal((await db.doc('events/'+created.eventId).get()).exists,phase==='published');
     assert.equal((await db.doc('event_drafts/'+created.eventId).get()).exists,phase!=='published');
+    // Check the guest response itself, without running Firebase in a browser.
+    const sentinel = 'private-' + run;
+    if (phase === 'published') await db.doc('events/'+created.eventId).update({internalNote:sentinel});
+    const guest = await fetch(`${origin}/events/${created.eventId}`);
+    const html = await guest.text();
+    assert.ok(!html.includes(sentinel));
+    if (phase === 'published') {
+        assert.equal(guest.status,200);
+        assert.match(html, /class="type-chip[^"<>]*">Hackathon<\/span>/);
+    } else {
+        assert.ok(!html.includes('Lifecycle') && !html.includes('type-chip'));
+    }
 }
 await expect(await call(cto,'/api/admin/events',{action:'delete',eventId:created.eventId}),200);
 for(const formId of [created.registrationFormId,created.feedbackFormId]) await expect(await call(cto,'/api/admin/forms/delete',{id:formId}),200);
-console.log('PASS Hackathon type validation and persistence, draft isolation, publication, archive, event and linked draft form deletion');
+const nextResponse = await fetch(origin+'/api/events/next');
+assert.equal(nextResponse.status,200);
+const preview = await nextResponse.json();
+assert.ok(preview && preview.id !== created.eventId);
+assert.deepEqual(Object.keys(preview).sort(),['date','id','status','title','venue']);
+console.log('PASS Hackathon validation, draft isolation, public HTML, archive, deletion and schedule projection');
 await db.doc('admins/'+limited.uid).update({status:'suspended'});
 await expect(await call(limited,page,null,'GET'),404);
 await db.doc('admins/'+limited.uid).update({status:'active'});

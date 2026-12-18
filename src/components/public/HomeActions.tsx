@@ -3,9 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ArrowRight, Calendar } from "lucide-react";
-import { collection, getDocs, query, where } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
-import { auth, db } from "@/lib/firebase";
+import { auth } from "@/lib/firebase";
 import type { Event } from "@/types";
 
 export function JoinLink() {
@@ -19,35 +18,21 @@ export function JoinLink() {
 
 type EventPreview = Pick<Event, "id" | "status" | "date" | "title" | "venue">;
 
-async function loadNextEvent() {
-    // Do not download the entire archive for a single homepage preview.
-    const live = query(collection(db, "events"), where("status", "in", ["ongoing", "upcoming"]));
-    const result = await getDocs(live);
-    let next: EventPreview | null = null;
-    let earliest = Infinity;
-    for (const item of result.docs) {
-        const { status, date, title, venue } = item.data();
-        const parsed = Date.parse(date);
-        const time = Number.isFinite(parsed) ? parsed : Infinity;
-        if (!next || (status === "ongoing" && next.status !== status) || (next.status === status && time < earliest)) {
-            next = { id: item.id, status, date, title, venue };
-            earliest = time;
-        }
-    }
-    return next;
+async function loadNextEvent(signal: AbortSignal): Promise<EventPreview | null> {
+    const result = await fetch('/api/events/next', { signal });
+    if (!result.ok) throw new Error('Schedule unavailable');
+    return result.json();
 }
 
 export function NextEvent() {
     const [event, setEvent] = useState<EventPreview | null>();
     const [failed, setFailed] = useState(false);
     useEffect(() => {
-        let active = true;
-        loadNextEvent().then((next) => {
-            if (active) setEvent(next);
-        }).catch(() => {
-            if (active) setFailed(true);
+        const controller = new AbortController();
+        loadNextEvent(controller.signal).then(setEvent).catch(() => {
+            if (!controller.signal.aborted) setFailed(true);
         });
-        return () => { active = false; };
+        return () => controller.abort();
     }, []);
 
     const pending = event === undefined && !failed;

@@ -14,6 +14,10 @@ The role API checks current authority and seat occupancy transactionally. Doomsd
 
 ## Events and attendance
 
+The public home card requests `/api/events/next` rather than opening a Firestore listener. The server checks publication and end time, returns at most one event (ID, status, title, date and venue), and shares the query for up to 30 seconds per instance. A removed listing may remain on that card briefly. The card is not an authorization source. Failed reads are not cached. This reduces duplicate reads but still scans matching upcoming/ongoing records, not a fixed-size query.
+
+The event detail page and metadata share a request-local lookup. Only display fields from a published event are included in the initial HTML and client props. The browser subscribes to subsequent changes and gallery updates. Keep private values out of public event documents: the browser subscription is subject to document-level Firestore rules, not the HTML projection. `eventType` is a display classification; changing it never grants permissions or adjusts enrollment.
+
 `events` is public; `event_drafts` holds draft, scheduled and archived documents. Due events are promoted on a subsequent event request, not by a clock-triggered worker. `src/services/eventPolicy.ts` validates lifecycle settings. Registration transactions read the roster and update an event revision to coordinate concurrent changes. This favors correctness for club-sized events but costs reads proportional to the roster. `registrations` holds participant IDs; `invitations` tracks consent. Staff approval, participant updates and waiting lists are separate from attendance.
 
 `event_secrets` and `attendance_sessions` keep codes out of public events. Check-ins use active session IDs and per-participant records in `attendance_records`. Manual corrections require a current session. This is a code-based check-in, not QR authentication. `feedbacks` records participant feedback. Client writes to protected workflow collections are denied. Deleting an event does not imply permission to erase linked form histories.

@@ -1,11 +1,9 @@
-import { publishDueEvents } from '@/services/eventPublication';
+import { publicEvent } from './publicEvent';
 import { Metadata } from "next";
-import { getEvent } from "@/lib/api";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
     const { id } = await params;
-    await publishDueEvents().catch(() => console.warn("Scheduled events unavailable."));
-    const event = await getEvent(id);
+    const event = await publicEvent(id);
     if (!event) return { title: "Event Not Found" };
     return { title: event.title, description: event.description };
 }

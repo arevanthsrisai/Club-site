@@ -68,11 +68,11 @@ export async function deleteFromGallery(id: string) {
     }
 }
 
-export function subscribeToEventGallery(eventId: string, callback: (images: GalleryImage[]) => void) {
+export function subscribeToEventGallery(eventId: string, callback: (images: GalleryImage[]) => void, onError?: (error: unknown) => void) {
     const q = query(collection(db, "gallery"), where("eventId", "==", eventId));
     return onSnapshot(q, (snapshot) => {
         const docs = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() } as GalleryImage));
         docs.sort((a, b) => b.timestamp - a.timestamp);
         callback(docs);
-    });
+    }, onError);
 }

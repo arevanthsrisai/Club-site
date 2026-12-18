@@ -87,7 +87,7 @@ export default function Navbar() {
         <header className="fixed inset-x-0 top-3 z-50 px-3 sm:top-5 sm:px-6">
             <nav aria-label="Main" className="relative mx-auto flex max-w-5xl items-center justify-between gap-1 rounded-full border border-white/15 bg-[#0b0e18]/95 py-1.5 pl-5 pr-2 shadow-xl shadow-black/25 lg:gap-3 lg:pl-6 lg:pr-3">
                 <Link href="/" aria-label="ReLU home" className="inline-flex min-h-11 items-center rounded-lg">
-                    <Image src="/images/light_text_logo.png" width={80} height={37} alt="ReLU" className="w-[4.25rem] sm:w-20" />
+                    <Image src="/images/light_text_logo.png" loading="eager" width={80} height={37} alt="ReLU" className="w-[4.25rem] sm:w-20" />
                 </Link>
                 <div className="hidden items-center lg:flex">
                     {links.map(({ name, path }) => (
