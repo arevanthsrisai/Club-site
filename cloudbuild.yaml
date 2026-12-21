@@ -89,8 +89,8 @@ substitutions:
   _NEXT_PUBLIC_FIRESTORE_DATABASE_ID: '(default)'
 
   # Cloud Run runtime environment variables
-  # Automatic deployment on push to main: _RELEASE_APPROVED defaults to 'true'.
-  _RELEASE_APPROVED: 'true' # auto-deploy on push to main
+  # Automatic deployment on push to main: _RELEASE_APPROVED defaults to 'false' to prevent accidental deployment.
+  _RELEASE_APPROVED: 'false' # auto-deploy disabled
   _ADMIN_ENTRY_VERSION: '' # required pinned version of relu-admin-entry
   _FIRESTORE_DATABASE_ID: '(default)'
   _CLUB_TIMEZONE: 'Asia/Kolkata'
