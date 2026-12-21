@@ -16,8 +16,16 @@ RELEASES="$ROOT/releases"
 
 echo "==> Pulling latest code"
 cd "$REPO"
-git fetch --all --prune
-git reset --hard origin/main   # deploy checkout: local edits here are accidents, discard them
+git fetch origin main
+if [ "$(git branch --show-current)" != main ] || [ -n "$(git status --porcelain)" ]; then
+    echo "FATAL: deploy from a clean main checkout only." >&2
+    exit 1
+fi
+git merge --ff-only origin/main
+if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+    echo "FATAL: local main is not the reviewed remote commit." >&2
+    exit 1
+fi
 
 if [ ! -f "$REPO/.env.production.local" ]; then
     echo "FATAL: $REPO/.env.production.local missing. Create it from deploy/vps/env/build.env.example" >&2
@@ -31,6 +39,8 @@ echo "==> Building with build-time env vars"
 set -a
 source "$REPO/.env.production.local"
 set +a
+: "${NEXT_PUBLIC_SITE_URL:?Missing canonical site URL}"
+: "${NEXT_PUBLIC_FIRESTORE_DATABASE_ID:?Missing public database ID}"
 NEXT_TELEMETRY_DISABLED=1 npm run build
 
 echo "==> Assembling release"

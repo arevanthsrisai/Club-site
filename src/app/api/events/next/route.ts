@@ -25,19 +25,16 @@ async function nextEvent() {
     return best;
 }
 
-// Coalesce concurrent first visits per instance. Never reuse a failed read.
+// Share in-flight work, never a settled result. A publish, archive or deletion
+// must be visible on the next request, even if the previous schedule was empty.
 let pending: ReturnType<typeof nextEvent> | undefined;
-let expires = 0;
 export async function GET() {
-    if (!pending || Date.now() >= expires) {
-        expires = Date.now() + 30_000;
-        pending = nextEvent();
-    }
-    const read = pending;
+    const read = pending ??= nextEvent();
     try {
-        return Response.json(await read, { headers: { 'Cache-Control': 'public, max-age=0, must-revalidate' } });
+        return Response.json(await read, { headers: { 'Cache-Control': 'no-store' } });
     } catch {
-        if (pending === read) pending = undefined;
         return Response.json({ error: 'Schedule unavailable' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+    } finally {
+        if (pending === read) pending = undefined;
     }
 }

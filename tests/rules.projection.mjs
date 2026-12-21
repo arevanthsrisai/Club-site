@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
-register('./alias-resolver.mjs', import.meta.url);
+import { registerHooks } from 'node:module';
+import { resolve } from './alias-resolver.mjs';
+registerHooks({ resolve });
 const { projectTeamCard } = await import('../src/services/teamProjection.ts');
 
 const profile = {

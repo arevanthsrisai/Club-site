@@ -1,12 +1,13 @@
 "use client";
 import { EVENT_TYPES, EVENT_LABELS, eventTypeOf } from '@/lib/eventTypes';
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useId, useRef, type ReactNode } from "react";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import Modal from "@/components/ui/Modal";
 import Image from "next/image";
-import { Calendar, Clock, MapPin, ExternalLink, X, Check, AlertCircle, Loader2, MessageSquare, CheckCircle, Star, Users, Search, Trash2 } from "lucide-react";
+import { ArrowUpRight, Calendar, Clock, MapPin, ExternalLink, X, Check, AlertCircle, Loader2, MessageSquare, CheckCircle, Star, Users, Search, Trash2 } from "lucide-react";
 import { Event } from "@/types";
 import { useAuth } from "@/lib/auth";
 import { useRouter } from "next/navigation";
@@ -20,7 +21,85 @@ const CheckInModal = dynamic(() => import("@/components/public/CheckInModal"));
 const FeedbackModal = dynamic(() => import("@/components/public/FeedbackModal"));
 const TeamRegistrationModal = dynamic(() => import("@/components/public/TeamRegistrationModal"));
 
+const ease = [0.2, 0.78, 0.24, 1] as const;
+const statusLabels = { ongoing: 'Live', upcoming: 'Upcoming', past: 'Past' };
+
+function EventCard({ event, onOpen }: { event: Event; onOpen: () => void }) {
+    const present = useIsPresent();
+    const reduce = useReducedMotion();
+    const type = EVENT_LABELS[eventTypeOf(event.eventType)];
+    const cardId = useId();
+    const status = statusLabels[event.status];
+    const date = event.date || 'Date TBD';
+    return (
+        <button
+            type="button"
+            inert={!present}
+            aria-haspopup="dialog"
+            aria-label={`View details of ${event.title} · ${type}`}
+            aria-describedby={`${cardId}-date ${cardId}-status ${cardId}-registration`}
+            onClick={onOpen}
+            onPointerMove={reduce ? undefined : e => {
+                if (e.pointerType === 'touch') return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                e.currentTarget.style.setProperty('--light-x', `${100 * (e.clientX - rect.left) / rect.width}%`);
+                e.currentTarget.style.setProperty('--light-y', `${100 * (e.clientY - rect.top) / rect.height}%`);
+            }}
+            className="event-card showcase-light relative flex flex-col h-full w-full overflow-hidden text-left"
+        >
+            <span className="event-art relative w-full overflow-hidden shrink-0">
+                <Image
+                    src={event.image || '/images/banner.png'}
+                    alt=""
+                    fill
+                    sizes="(max-width: 767px) calc(100vw - 32px), (max-width: 1023px) calc((100vw - 64px) / 2), (max-width: 1312px) calc((100vw - 96px) / 3), 406px"
+                    className="object-cover"
+                />
+                <span className="event-shade absolute inset-0" />
+                <span className="type-chip absolute top-3 left-3">{type}</span>
+                <span id={`${cardId}-status`} className="event-phase absolute top-3 right-3" data-status={event.status}>{status}</span>
+                <span className="event-date absolute bottom-0 inset-x-5 flex items-center gap-2 text-sm">
+                    <Calendar size={15} aria-hidden="true" className="shrink-0" />
+                    <span id={`${cardId}-date`} className="line-clamp-2">{date}</span>
+                </span>
+            </span>
+            <span className="flex flex-col grow p-5 pt-3 w-full">
+                <strong className="event-name line-clamp-2">{event.title}</strong>
+                <span className="event-summary line-clamp-3">{event.description}</span>
+                <span className="event-footer flex items-center justify-between gap-2 text-sm mt-auto">
+                    <span id={`${cardId}-registration`}>Registration {event.registrationStatus}</span>
+                    <span className="inline-flex items-center gap-1 font-semibold">Details <ArrowUpRight size={17} aria-hidden="true" /></span>
+                </span>
+            </span>
+        </button>
+    );
+}
+
+function EventPanel({ children, className }: { children: ReactNode; className: string }) {
+    const reduce = useReducedMotion();
+    const present = useIsPresent();
+    return (
+        <motion.div
+            inert={!present}
+            className={`showcase-panel event-panel relative w-full rounded-2xl ${className}`}
+            initial={reduce ? false : { opacity: 0, y: 16, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={reduce ? undefined : { opacity: 0, y: 8, transition: { duration: 0.14 } }}
+            transition={{ duration: reduce ? 0 : 0.28, ease }}
+        >
+            {children}
+        </motion.div>
+    );
+}
+
 export default function EventsClient({ events: initialEvents }: { events: Event[] }) {
+    const reduce = useReducedMotion();
+    const filterId = useId();
+    const search = useRef<HTMLInputElement>(null);
+    const clearSearch = () => {
+        setQuery("");
+        search.current?.focus();
+    };
     const { user } = useAuth();
     const router = useRouter();
     const toast = useToast();
@@ -87,48 +166,46 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
             || (a.status === "past" ? time(b.date) - time(a.date) : time(a.date) - time(b.date)));
     }, [events, filter, q, sort, typeFilter]);
 
-    // Initial check when selecting an event
-
-
     const selectedEventId = selectedEvent?.id;
-    const checkStatus = useCallback(async () => {
-        if (!selectedEventId || !user) return;
-        setCheckingStatus(true);
-        try {
-            const reg = await checkRegistrationStatus(selectedEventId, user.uid);
-            setRegistration(reg);
-        } catch (e) {
-            console.error(e);
-        } finally {
-            setCheckingStatus(false);
-        }
-    }, [selectedEventId, user]);
-
-    // Keep the open event in sync with live updates (e.g. feedback being opened)
-    useEffect(() => {
-        setSelectedEvent((current) => {
-            if (!current) return current;
-            const updated = events.find(e => e.id === current.id);
-            if (!updated) return null;
-            return updated && JSON.stringify(updated) !== JSON.stringify(current) ? updated : current;
-        });
-    }, [events]);
-
-    // Initial check when selecting an event
-    useEffect(() => {
-        if (selectedEvent && user) {
-            checkStatus();
-        } else {
-            setRegistration(null);
-        }
-    }, [selectedEvent, user, checkStatus]);
-
     const [showTeamModal, setShowTeamModal] = useState(false);
     const [currentUserProfile, setCurrentUserProfile] = useState<any>(null);
+    const [statusFailed, setStatusFailed] = useState(false);
+    const [refresh, setRefresh] = useState(0);
+    const checkStatus = useCallback(() => setRefresh(n => n + 1), []);
+    const uid = user?.uid;
+
+    // Keep the live event, but never carry actions or team data into another dialog.
+    useEffect(() => {
+        setSelectedEvent(current => current ? events.find(e => e.id === current.id) ?? null : null);
+    }, [events]);
+    useEffect(() => {
+        setRegistration(null);
+        setRegistrationError("");
+        setConfirmUnregister(false);
+        setShowTeamModal(false);
+        setCurrentUserProfile(null);
+        setShowCheckIn(false);
+        setShowFeedback(false);
+    }, [selectedEventId, uid]);
+    useEffect(() => {
+        let active = true;
+        setStatusFailed(false);
+        setCheckingStatus(Boolean(selectedEventId && uid));
+        if (selectedEventId && uid) {
+            checkRegistrationStatus(selectedEventId, uid).then(reg => {
+                if (active) setRegistration(reg);
+            }).catch(() => {
+                if (active) setStatusFailed(true);
+            }).finally(() => {
+                if (active) setCheckingStatus(false);
+            });
+        }
+        return () => { active = false; };
+    }, [selectedEventId, uid, refresh]);
 
     const handleRegisterClick = async () => {
         if (!user) {
-            router.push(`/auth/login?redirect=/events`);
+            router.push(`/auth/login?redirect=/events&event=${encodeURIComponent(selectedEventId ?? "")}`);
             return;
         }
 
@@ -139,8 +216,8 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
         try {
             const userProfile = await getUserProfile(user.uid);
             if (!userProfile || !userProfile.class) {
-                setRegistrationError("Please complete your profile first.");
-                setTimeout(() => router.push("/profile?onboarding=true"), 2000);
+                toast.info("Complete your profile before registering.");
+                router.push("/profile?onboarding=true");
                 setRegistering(false);
                 return;
             }
@@ -218,6 +295,13 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                 </button>
             );
         }
+
+        if (statusFailed) return (
+            <div role="alert" className="text-center text-sm text-slate-200">
+                <p>Could not confirm your registration.</p>
+                <button type="button" onClick={checkStatus} className="btn btn-secondary mt-3">Try again</button>
+            </div>
+        );
 
         // Helper to determine if current user attended
         const isAttended = user && registration && (
@@ -409,21 +493,25 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                             key={f}
                             aria-pressed={filter === f}
                             onClick={() => setFilter(f)}
-                            className={`
-                                min-h-11 px-4 py-2 rounded-full text-sm font-medium transition-colors capitalize
-                                ${filter === f
-                                    ? "bg-blue-600 text-white shadow-[0_0_20px_rgba(37,99,235,0.3)]"
-                                    : "bg-white/5 text-gray-400 hover:bg-white/10 hover:text-white"
-                                }
-                            `}
+                            type="button"
+                            className="event-filter relative min-h-11 px-4 py-2 rounded-full text-sm font-medium capitalize"
                         >
-                            {f}
+                            {filter === f && (
+                                <motion.span
+                                    aria-hidden="true"
+                                    className="event-filter-light absolute inset-0 rounded-full"
+                                    layoutId={reduce ? undefined : filterId}
+                                    transition={{ duration: reduce ? 0 : 0.32, ease }}
+                                />
+                            )}
+                            <span className="relative">{f}</span>
                         </button>
                     ))}
                 </div>
                 <div className="relative w-full sm:w-auto flex-1 max-w-xs">
                     <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500 pointer-events-none" aria-hidden="true" />
                     <input
+                        ref={search}
                         type="search"
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
@@ -433,7 +521,7 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                     />
                     {query && (
                         <button
-                            onClick={() => setQuery("")}
+                            onClick={clearSearch}
                             aria-label="Clear search"
                             className="absolute right-1 top-1/2 -translate-y-1/2 p-2 rounded-full text-gray-500 hover:text-white hover:bg-white/10 transition-colors"
                         >
@@ -442,171 +530,145 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                     )}
                 </div>
             </div>
-            {(query || filter !== "all" || typeFilter !== "all") && (
-                <p className="text-center text-sm text-gray-500 mb-6" role="status">
-                    {filteredEvents.length} {filteredEvents.length === 1 ? "event" : "events"} found
-                </p>
-            )}
+            <p className="event-count text-center text-sm" role="status" aria-atomic="true">
+                {filteredEvents.length} {filteredEvents.length === 1 ? "event" : "events"} found
+            </p>
 
-            {/* Events Grid */}
-            <div key={`${filter}-${sort}-${typeFilter}`} className="event-grid grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-7xl mx-auto">
-                {filteredEvents.map((event) => (
-                    <button
-                        type="button"
-                        key={event.id}
-                        aria-haspopup="dialog"
-                        onClick={() => { setRegistrationError(""); setSelectedEvent(event); }}
-                        aria-label={`View details of ${event.title} · ${EVENT_LABELS[eventTypeOf(event.eventType)]}`}
-                        className="event-card group text-left bg-white/5 border border-white/10 rounded-2xl overflow-hidden hover:border-blue-500/50 transition-colors hover:bg-white/10 cursor-pointer flex flex-col h-full focus-visible:ring-2 focus-visible:ring-blue-400"
-                    >
-                        {/* Image */}
-                        <div className="event-art relative h-48 w-full overflow-hidden">
-                            <Image
-                                src={event.image || "/images/banner.png"}
-                                alt={event.title}
-                                fill
-                                sizes="(max-width: 767px) calc(100vw - 32px), (max-width: 1023px) calc((100vw - 64px) / 2), (max-width: 1312px) calc((100vw - 96px) / 3), 406px"
-                                className="object-cover transition-transform duration-500 group-hover:scale-110"
-                            />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/45 to-transparent" />
-                            <span className="type-chip absolute top-3 left-3">{EVENT_LABELS[eventTypeOf(event.eventType)]}</span>
-                            <div className="absolute bottom-4 left-4 right-4">
-                                <h3 className="text-xl font-bold text-white mb-2 line-clamp-2">{event.title}</h3>
-                                <div className="flex items-center gap-4 text-sm text-gray-300">
-                                    <span className="flex items-center gap-1.5">
-                                        <Calendar size={14} className="text-blue-400" />
-                                        {event.date}
-                                    </span>
-                                    <span className={`px-2 py-0.5 rounded-full text-xs font-bold border ${
-                                        event.status === 'ongoing' ? 'bg-red-500/20 text-red-400 border-red-500/30' :
-                                        event.status === 'upcoming' ? 'bg-green-500/20 text-green-400 border-green-500/30' :
-                                        'bg-gray-500/20 text-gray-400 border-gray-500/30'
-                                    }`}>
-                                        {event.status === 'ongoing' ? 'Live' : event.status === 'upcoming' ? 'Upcoming' : 'Past'}
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Content */}
-                        <div className="p-5 flex flex-col flex-grow w-full">
-                            <p className="text-gray-400 text-sm line-clamp-3 mb-6 flex-grow">
-                                {event.description}
-                            </p>
-                            <span className="text-blue-400 text-sm font-medium flex items-center gap-2 group-hover:translate-x-2 transition-transform">
-                                Registration {event.registrationStatus} · Details <ExternalLink size={16} />
-                            </span>
-                        </div>
-                    </button>
-                ))}
+            <div className="event-grid relative grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-7xl mx-auto">
+                <AnimatePresence initial={false} mode="popLayout">
+                    {filteredEvents.map((event, index) => (
+                        <motion.div
+                            key={event.id}
+                            className="min-w-0"
+                            layout={reduce ? false : 'position'}
+                            layoutDependency={filteredEvents}
+                            initial={reduce ? false : { opacity: 0, y: 12 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={reduce ? undefined : { opacity: 0, transition: { duration: 0.12 } }}
+                            transition={reduce ? { duration: 0 } : {
+                                duration: 0.28, ease, delay: Math.min(index, 4) * 0.035,
+                                layout: { duration: 0.34, ease },
+                            }}
+                        >
+                            <EventCard event={event} onOpen={() => { setRegistrationError(""); setSelectedEvent(event); }} />
+                        </motion.div>
+                    ))}
+                </AnimatePresence>
             </div>
 
             {filteredEvents.length === 0 && (
-                <div className="text-center py-20 bg-white/5 border border-white/10 rounded-2xl max-w-md mx-auto">
-                    <Search size={40} className="mx-auto text-gray-600 mb-4" />
-                    <p className="text-lg text-gray-400">{query ? `No events match “${query}”.` : "No events found for this category."}</p>
+                <motion.div
+                    initial={reduce ? false : { opacity: 0.5, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: reduce ? 0 : 0.24, ease }}
+                    className="text-center py-20 bg-white/5 border border-white/10 rounded-2xl max-w-md mx-auto"
+                >
+                    <Search size={40} aria-hidden="true" className="mx-auto text-gray-400 mb-4" />
+                    <p className="text-lg text-gray-300">{query ? `No events match “${query}”.` : "No events found for this category."}</p>
                     {query && (
-                        <button onClick={() => setQuery("")} className="mt-4 text-sm text-blue-400 hover:text-blue-300 font-medium">
+                        <button onClick={clearSearch} className="mt-4 min-h-11 text-sm text-blue-300 hover:text-blue-200 font-medium">
                             Clear search
                         </button>
                     )}
-                </div>
+                </motion.div>
             )}
 
-            {/* Modal */}
-            {selectedEvent && (
-                <Modal labelledBy="event-modal-title" onDismiss={() => setSelectedEvent(null)}>
-                    <div className="bg-[#0a0a0a] border border-white/10 rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto relative shadow-2xl animate-in zoom-in-95 duration-200">
-                        {/* Close Button */}
-                        <button
-                            onClick={() => setSelectedEvent(null)}
-                            aria-label="Close event details"
-                            className="absolute top-3 right-3 p-3 bg-black/80 rounded-full hover:bg-black text-white hover:text-white transition-colors z-10 focus-visible:ring-2 focus-visible:ring-blue-400"
-                        >
-                            <X size={20} />
-                        </button>
+            <AnimatePresence>
+                {selectedEvent && (
+                    <Modal key={selectedEvent.id} labelledBy="event-modal-title" onDismiss={() => setSelectedEvent(null)}>
+                        <EventPanel className="max-w-3xl">
+                            {/* Close Button */}
+                            <button
+                                onClick={() => setSelectedEvent(null)}
+                                data-initial-focus
+                                aria-label="Close event details"
+                                className="absolute top-3 right-3 p-3 bg-black/80 rounded-full hover:bg-black text-white hover:text-white transition-colors z-10 focus-visible:ring-2 focus-visible:ring-blue-400"
+                            >
+                                <X size={20} />
+                            </button>
 
-                        {/* Modal Image */}
-                        <div className="relative flex min-h-56 w-full items-end pt-16 sm:min-h-64">
-                            <Image
-                                src={selectedEvent.image || "/images/banner.png"}
-                                alt={selectedEvent.title}
-                                fill
-                                sizes="min(calc(100vw - 32px), 768px)"
-                                className="object-cover"
-                            />
-                            <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] via-black/75 to-black/25" />
+                            {/* Modal Image */}
+                            <div className="relative flex min-h-56 w-full items-end pt-16 sm:min-h-64">
+                                <Image
+                                    src={selectedEvent.image || "/images/banner.png"}
+                                    alt={selectedEvent.title}
+                                    fill
+                                    sizes="min(calc(100vw - 32px), 768px)"
+                                    className="object-cover"
+                                />
+                                <div className="absolute inset-0 event-panel-shade" />
 
-                            <div className="relative w-full p-5 sm:p-8">
-                                <span className="type-chip mb-2">{EVENT_LABELS[eventTypeOf(selectedEvent.eventType)]}</span>
-                                <h2 id="event-modal-title" className="text-2xl sm:text-3xl font-bold text-white mb-2">{selectedEvent.title}</h2>
-                                <div className="flex flex-wrap gap-2 text-gray-200">
-                                    <span className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-full text-sm">
-                                        <Calendar size={16} className="text-blue-400" />
-                                        {selectedEvent.date || 'Date TBD'}
-                                    </span>
-                                    <span className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-full text-sm">
-                                        <Clock size={16} className="text-purple-400" />
-                                        {selectedEvent.time || 'Time TBD'}
-                                    </span>
-                                    <span className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-full text-sm">
-                                        <MapPin size={16} className="text-red-400" />
-                                        {selectedEvent.venue || 'Venue TBD'}
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Modal Content */}
-                        <div className="p-5 sm:p-8">
-                            {/* Rating display for past events */}
-                            {selectedEvent.status === 'past' && selectedEvent.avgRating != null && selectedEvent.avgRating > 0 && (
-                                <div className="flex items-center gap-3 mb-6 bg-yellow-500/10 border border-yellow-500/20 px-4 py-3 rounded-xl">
-                                    <div className="flex items-center gap-1">
-                                        {[1, 2, 3, 4, 5].map((star) => (
-                                            <Star
-                                                key={star}
-                                                size={18}
-                                                className={star <= Math.round(selectedEvent.avgRating!) ? 'text-yellow-400' : 'text-gray-600'}
-                                                fill={star <= Math.round(selectedEvent.avgRating!) ? 'currentColor' : 'none'}
-                                            />
-                                        ))}
+                                <div className="relative w-full p-5 sm:p-8">
+                                    <span className="type-chip mb-2">{EVENT_LABELS[eventTypeOf(selectedEvent.eventType)]}</span>
+                                    <h2 id="event-modal-title" className="text-2xl sm:text-3xl font-bold text-white mb-2">{selectedEvent.title}</h2>
+                                    <div className="flex flex-wrap gap-2 text-gray-200">
+                                        <span className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-full text-sm">
+                                            <Calendar size={16} className="text-blue-400" />
+                                            {selectedEvent.date || 'Date TBD'}
+                                        </span>
+                                        <span className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-full text-sm">
+                                            <Clock size={16} className="text-purple-400" />
+                                            {selectedEvent.time || 'Time TBD'}
+                                        </span>
+                                        <span className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-full text-sm">
+                                            <MapPin size={16} className="text-red-400" />
+                                            {selectedEvent.venue || 'Venue TBD'}
+                                        </span>
                                     </div>
-                                    <span className="text-yellow-400 font-bold text-sm">{selectedEvent.avgRating.toFixed(1)}</span>
-                                    <span className="text-gray-500 text-sm">({selectedEvent.feedbackCount || 0} {selectedEvent.feedbackCount === 1 ? 'review' : 'reviews'})</span>
                                 </div>
-                            )}
+                            </div>
 
-                            <div className="max-w-none mb-8">
-                                <h3 className="text-xl font-bold text-white mb-4">About the Event</h3>
-                                {/* Shared sanitized markdown renderer (handles plain text too). */}
-                                <Markdown>{selectedEvent.fullDescription || selectedEvent.description}</Markdown>
-
-                                {selectedEvent.details && selectedEvent.details.length > 0 && (
-                                    <>
-                                        <h3 className="text-xl font-bold text-white mt-8 mb-4">What to Expect</h3>
-                                        <ul className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                            {selectedEvent.details.map((detail, idx) => (
-                                                <li key={idx} className="flex items-start gap-3 text-gray-300">
-                                                    <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
-                                                    {detail}
-                                                </li>
+                            {/* Modal Content */}
+                            <div className="p-5 sm:p-8">
+                                {/* Rating display for past events */}
+                                {selectedEvent.status === 'past' && selectedEvent.avgRating != null && selectedEvent.avgRating > 0 && (
+                                    <div className="flex items-center gap-3 mb-6 bg-yellow-500/10 border border-yellow-500/20 px-4 py-3 rounded-xl">
+                                        <div className="flex items-center gap-1">
+                                            {[1, 2, 3, 4, 5].map((star) => (
+                                                <Star
+                                                    key={star}
+                                                    size={18}
+                                                    className={star <= Math.round(selectedEvent.avgRating!) ? 'text-yellow-400' : 'text-gray-600'}
+                                                    fill={star <= Math.round(selectedEvent.avgRating!) ? 'currentColor' : 'none'}
+                                                />
                                             ))}
-                                        </ul>
-                                    </>
+                                        </div>
+                                        <span className="text-yellow-400 font-bold text-sm">{selectedEvent.avgRating.toFixed(1)}</span>
+                                        <span className="text-gray-500 text-sm">({selectedEvent.feedbackCount || 0} {selectedEvent.feedbackCount === 1 ? 'review' : 'reviews'})</span>
+                                    </div>
                                 )}
-                            </div>
 
-                            <EventActions event={selectedEvent}/>
-                            {registration?.participantUpdate && <p className="mb-5 rounded-lg bg-blue-900/30 p-4 whitespace-pre-wrap break-words">Organizer update: {registration.participantUpdate}</p>}
-                            {/* Action Buttons */}
-                            <div className="flex flex-col sm:flex-row sm:flex-wrap gap-4 pt-8 border-t border-white/10">
-                                {renderActionButton()}
+                                <div className="max-w-none mb-8">
+                                    <h3 className="text-xl font-bold text-white mb-4">About the Event</h3>
+                                    {/* Shared sanitized markdown renderer (handles plain text too). */}
+                                    <Markdown>{selectedEvent.fullDescription || selectedEvent.description}</Markdown>
+
+                                    {selectedEvent.details && selectedEvent.details.length > 0 && (
+                                        <>
+                                            <h3 className="text-xl font-bold text-white mt-8 mb-4">What to Expect</h3>
+                                            <ul className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                                {selectedEvent.details.map((detail, idx) => (
+                                                    <li key={idx} className="flex items-start gap-3 text-gray-300">
+                                                        <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
+                                                        {detail}
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        </>
+                                    )}
+                                </div>
+
+                                <EventActions event={selectedEvent}/>
+                                {registration?.participantUpdate && <p className="mb-5 rounded-lg bg-blue-900/30 p-4 whitespace-pre-wrap break-words">Organizer update: {registration.participantUpdate}</p>}
+                                {/* Action Buttons */}
+                                <div className="flex flex-col sm:flex-row sm:flex-wrap gap-4 pt-8 border-t border-white/10">
+                                    {renderActionButton()}
+                                </div>
                             </div>
-                        </div>
-                    </div>
-                </Modal>
-            )}
+                        </EventPanel>
+                    </Modal>
+                )}
+            </AnimatePresence>
 
             {showCheckIn && selectedEvent && user && (
                 <CheckInModal
@@ -635,32 +697,34 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
             )}
 
             {/* Unregister confirmation dialog */}
-            {confirmUnregister && (
-                <Modal labelledBy="unregister-dialog-title" onDismiss={() => { if (!unregistering) setConfirmUnregister(false); }}>
-                    <div className="bg-[#0a0a0a] border border-white/10 rounded-2xl w-full max-w-md shadow-2xl animate-in zoom-in-95 duration-200 p-5 sm:p-8">
-                        <h3 id="unregister-dialog-title" className="text-xl font-bold text-white mb-3">Unregister from Event?</h3>
-                        <p className="text-gray-400 text-sm mb-6">
-                            You will be removed from this event. If there is a waitlist, the next person will be promoted.
-                        </p>
-                        {registrationError && <p role="alert" className="mb-4 text-sm text-red-300">{registrationError}</p>}
-                        <div className="flex flex-wrap gap-3 justify-end">
-                            <button
-                                onClick={() => setConfirmUnregister(false)}
-                                className="px-6 py-2 bg-white/10 hover:bg-white/20 text-gray-300 rounded-lg transition-colors"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                onClick={handleUnregister}
-                                disabled={unregistering || selectedEvent?.registrationStatus !== "open"}
-                                className="px-6 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg transition-colors disabled:opacity-50 flex items-center gap-2"
-                            >
-                                {unregistering ? <Loader2 size={18} className="animate-spin" /> : "Yes, Unregister"}
-                            </button>
-                        </div>
-                    </div>
-                </Modal>
-            )}
+            <AnimatePresence>
+                {confirmUnregister && (
+                    <Modal key="unregister" labelledBy="unregister-dialog-title" onDismiss={() => { if (!unregistering) setConfirmUnregister(false); }}>
+                        <EventPanel className="max-w-md p-5 sm:p-8">
+                            <h3 id="unregister-dialog-title" className="text-xl font-bold text-white mb-3">Unregister from Event?</h3>
+                            <p className="text-gray-400 text-sm mb-6">
+                                You will be removed from this event. If there is a waitlist, the next person will be promoted.
+                            </p>
+                            {registrationError && <p role="alert" className="mb-4 text-sm text-red-300">{registrationError}</p>}
+                            <div className="flex flex-wrap gap-3 justify-end">
+                                <button
+                                    onClick={() => setConfirmUnregister(false)}
+                                    className="px-6 py-2 bg-white/10 hover:bg-white/20 text-gray-300 rounded-lg transition-colors"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    onClick={handleUnregister}
+                                    disabled={unregistering || selectedEvent?.registrationStatus !== "open"}
+                                    className="px-6 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg transition-colors disabled:opacity-50 flex items-center gap-2"
+                                >
+                                    {unregistering ? <Loader2 size={18} className="animate-spin" /> : "Yes, Unregister"}
+                                </button>
+                            </div>
+                        </EventPanel>
+                    </Modal>
+                )}
+            </AnimatePresence>
         </div>
     );
 }

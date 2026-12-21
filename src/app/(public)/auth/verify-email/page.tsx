@@ -1,8 +1,9 @@
 "use client";
 
+import { assertWritable } from "@/lib/preview";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { sendEmailVerification, reload } from "firebase/auth";
+import { sendEmailVerification, onAuthStateChanged } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { Mail, RefreshCw, CheckCircle, ArrowRight } from "lucide-react";
 
@@ -15,16 +16,21 @@ export default function VerifyEmailPage() {
     const [email, setEmail] = useState<string | null>(null);
 
     useEffect(() => {
-        const checkVerification = async () => {
-            if (auth.currentUser) {
-                setEmail(auth.currentUser.email);
-                await auth.currentUser.reload();
-                if (auth.currentUser.emailVerified) {
-                    router.push("/");
+        let active = true;
+        const stop = onAuthStateChanged(auth, async user => {
+            if (!user) { router.replace("/auth/login"); return; }
+            setEmail(user.email);
+            try {
+                await user.reload();
+                if (active && auth.currentUser === user && user.emailVerified) {
+                    await user.getIdToken(true);
+                    if (active && auth.currentUser === user) router.replace("/profile?onboarding=true");
                 }
+            } catch {
+                if (active) setMessage("Could not check your email. Please try again.");
             }
-        };
-        checkVerification();
+        });
+        return () => { active = false; stop(); };
     }, [router]);
 
     const handleResend = async () => {
@@ -32,6 +38,7 @@ export default function VerifyEmailPage() {
         setLoading(true);
         setMessage("");
         try {
+            assertWritable();
             await sendEmailVerification(auth.currentUser);
             setMessage("Verification email sent! Check your inbox (and spam).");
         } catch (error: any) {
@@ -52,7 +59,8 @@ export default function VerifyEmailPage() {
         try {
             await auth.currentUser.reload(); // Refresh auth state
             if (auth.currentUser.emailVerified) {
-                router.push("/profile?onboarding=true"); // Redirect to profile to finish setup
+                await auth.currentUser.getIdToken(true);
+                router.replace("/profile?onboarding=true");
             } else {
                 setMessage("Email not verified yet. Please click the link in your email and try again.");
             }

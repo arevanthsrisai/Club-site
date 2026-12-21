@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useCallback, useMemo, ReactNode } from "react";
+import { createContext, useContext, useState, useCallback, useMemo, useRef, useEffect, ReactNode } from "react";
 import { CheckCircle, AlertTriangle, Info, XCircle, X } from "lucide-react";
 
 // --- Types ---
@@ -81,7 +81,18 @@ const COLOR_MAP: Record<ToastType, { bg: string; border: string; icon: string; t
 export function ToastProvider({ children }: { children: ReactNode }) {
     const [toasts, setToasts] = useState<Toast[]>([]);
 
+    const timers = useRef(new Map<string, number>());
+    useEffect(() => {
+        const active = timers.current;
+        return () => {
+            for (const timer of active.values()) window.clearTimeout(timer);
+            active.clear();
+        };
+    }, []);
+
     const removeToast = useCallback((id: string) => {
+        window.clearTimeout(timers.current.get(id));
+        timers.current.delete(id);
         setToasts((prev) => prev.filter((t) => t.id !== id));
     }, []);
 
@@ -91,7 +102,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             setToasts((prev) => [...prev, { id, message, type }]);
 
             // Auto-dismiss after 5 seconds
-            setTimeout(() => removeToast(id), 5000);
+            timers.current.set(id, window.setTimeout(() => removeToast(id), 5000));
         },
         [removeToast]
     );

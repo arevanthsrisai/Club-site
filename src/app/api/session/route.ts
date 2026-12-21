@@ -62,6 +62,13 @@ export async function DELETE(req: NextRequest) {
 export async function GET(req: NextRequest) {
     const account = await sessionAccount(req.cookies.get(SESSION_COOKIE)?.value);
     const base = workspacePath(process.env.ADMIN_ENTRY_SEGMENT);
+    // Account disclosure: never send a path, role list or identity to the menu.
+    if (req.nextUrl.searchParams.get('access') === '1') {
+        const identity = account && base ? await verifyAuthToken(req) : null;
+        if (!account || !identity || identity.uid !== account.uid ||
+            (account.isAdmin && process.env.ADMIN_REQUIRE_MFA === 'true' && !identity.mfa)) return denied();
+        return NextResponse.json({ manage: account.isAdmin && account.scope === 'admin' }, { headers });
+    }
     const location = !account || !base ? '/auth/login' : base + (account.scope === 'former' ? '/profile' : account.scope === 'onboarding' ? '/onboarding' : '');
     return new Response(null, {status: 303, headers: {...headers, Location: location}});
 }

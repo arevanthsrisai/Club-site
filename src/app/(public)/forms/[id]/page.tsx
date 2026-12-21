@@ -16,9 +16,8 @@ import { computeAvailability, AVAILABILITY_MESSAGE, validateSubmission } from "@
 import { useAuth } from "@/lib/auth";
 import FormRenderer, { type RendererValues } from "@/components/forms/FormRenderer";
 import type { Form } from "@/types/forms";
-import { Loader2 } from "lucide-react";
 import {
-    CalendarClock, CheckCircle2, ClipboardList, ArrowLeft, Lock,
+    Loader2, CalendarClock, CheckCircle2, ClipboardList, ArrowLeft, Lock,
     AlertTriangle, Send,
 } from "lucide-react";
 
@@ -28,6 +27,13 @@ export default function PublicFormPage() {
     const params = useParams<{ id: string }>();
     const formId = params?.id as string;
     const { user, loading } = useAuth();
+    // A route or identity change must discard the old answers, private questions
+    // and retry token, even if the next access request is denied.
+    if (loading) return <div role="status" className="pt-32 text-center">Loading form…</div>;
+    return <FormSession key={JSON.stringify([formId, user?.uid])} formId={formId} user={user} />;
+}
+
+function FormSession({formId, user}: {formId:string; user:ReturnType<typeof useAuth>["user"]}) {
     const submitting=useRef(false);
     const requestId=useRef("");
     const [mine,setMine]=useState<MyResponse[]>([]);
@@ -44,13 +50,13 @@ export default function PublicFormPage() {
     const [globalError, setGlobalError] = useState("");
 
     useEffect(() => {
-        if (!formId || loading) return;
+        if (!formId) return;
         let revision=0;
-        let loadedVersion=0;
+        let loadedVersion: number | null = null;
         const unsub = subscribeToForm(formId,async (data,gone)=>{
             const ticket=++revision;
             if (!data || gone) {setMissing(true);setPhase("unavailable");return;}
-            if (loadedVersion===data.version) {
+            if (loadedVersion===(data.version ?? 1)) {
                 setForm(prev=>prev ? {...prev,submissionCount:data.submissionCount} : prev);
                 return;
             }
@@ -58,7 +64,7 @@ export default function PublicFormPage() {
             try {
                 const loaded=(data.restricted || (data.allowEditing && user)) ? await formAccess(data) : {...data,responses:[]};
                 if (ticket!==revision) return;
-                loadedVersion=loaded.version;
+                loadedVersion=loaded.version ?? 1;
                 setMine(loaded.responses ?? []);
                 setForm(loaded);setAccessError("");setMissing(false);
                 setValues(Object.fromEntries(loaded.fields.filter(f=>f.defaultValue!=null).map(f=>[f.id,f.defaultValue!])));
@@ -66,9 +72,9 @@ export default function PublicFormPage() {
             } catch (error) {
                 if(ticket===revision){setAccessError(error instanceof Error ? error.message : "Cannot open form.");setPhase("unavailable");}
             }
-        },()=>{setMissing(true);setPhase("unavailable");});
+        },()=>{revision++;setMissing(true);setPhase("unavailable");});
         return ()=>{revision++;unsub();};
-    }, [formId, loading, user]);
+    }, [formId, user]);
     const availability = form ? computeAvailability(form,now) : "draft";
     const open = availability === "open";
     const questions=editing?.fields ?? form?.fields ?? [];
@@ -123,7 +129,7 @@ export default function PublicFormPage() {
     };
 
     if (phase === "loading") return (
-        <div className="min-h-screen pt-32 flex flex-col items-center justify-center gap-4">
+        <div role="status" className="min-h-screen pt-32 flex flex-col items-center justify-center gap-4">
             <Loader2 size={40} className="animate-spin text-blue-500" aria-hidden="true" />
             <p className="text-gray-400 text-sm">Loading form…</p>
         </div>
@@ -143,11 +149,13 @@ export default function PublicFormPage() {
 
     if (phase === "success") return (
         <div className="min-h-[55vh] flex flex-col items-center justify-center gap-4 text-center px-4">
-            <CheckCircle2 size={56} className="text-green-500" aria-hidden="true" />
-            <h1 className="text-2xl font-bold text-white">Response received!</h1>
-            <p className="text-sm text-gray-400 max-w-md">
-                {form.confirmationMessage || "Thanks — your submission has been recorded."}
-            </p>
+            <div className="response-confirmation" role="status">
+                <CheckCircle2 size={48} aria-hidden="true" />
+                <h1 className="text-2xl font-bold text-white">Response received!</h1>
+                <p className="text-sm max-w-md">
+                    {form.confirmationMessage || "Thanks — your submission has been recorded."}
+                </p>
+            </div>
             {(form.allowMultiple || form.allowEditing) && <button className="text-blue-300 underline" onClick={()=>window.location.reload()}>{form.allowMultiple?"Submit another response":"Return to edit"}</button>}
             <Link href="/forms" className="rounded-full bg-blue-500/20 border border-blue-500/40 px-5 py-2 text-sm font-semibold text-blue-300 hover:bg-blue-500/30 transition-colors">
                 Back to forms
@@ -176,9 +184,9 @@ export default function PublicFormPage() {
 
             <div className="mx-auto max-w-2xl">
                 <div className="response-sheet rounded-3xl border border-white/10 bg-black/30 p-5 sm:p-8">
-                    <form onSubmit={handleSubmit} noValidate>
-                        <h1 className="text-2xl font-bold text-white">{form.title}</h1>
-                        {form.description && <p className="mt-2 text-sm text-gray-400 whitespace-pre-wrap">{form.description}</p>}
+                    <form className="response-form" onSubmit={handleSubmit} noValidate>
+                        <h1 className="response-title font-bold text-white">{form.title}</h1>
+                        {form.description && <p className="response-description mt-2 text-sm whitespace-pre-wrap">{form.description}</p>}
                         {form.closesAt && (
                             <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-amber-400">
                                 <CalendarClock size={13} aria-hidden="true" />
@@ -186,7 +194,7 @@ export default function PublicFormPage() {
                             </p>
                         )}
 
-                        <div className="h-px bg-white/10 my-6" />
+                        <div className="response-rule my-6" aria-hidden="true" />
 
                         {mine.length>0 && <label className="block text-gray-300 mb-5">Your responses
                             <select className="block w-full rounded-xl p-3 bg-gray-900" value={editing?.id ?? ""} onChange={e=>{
@@ -204,7 +212,7 @@ export default function PublicFormPage() {
                         />
 
                         {(globalError || Object.values(errors).some(Boolean)) && phase !== "error" && globalError && (
-                            <div role="alert" className="mt-5 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+                            <div role="alert" className="response-alert mt-5 flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
                                 <AlertTriangle size={16} className="shrink-0" aria-hidden="true" />
                                 {globalError}
                             </div>
@@ -212,10 +220,13 @@ export default function PublicFormPage() {
 
                         <button
                             type="submit"
-                            className="mt-6 flex w-full items-center justify-center gap-2 rounded-full bg-blue-500 px-6 py-3 font-bold text-white transition-colors hover:bg-blue-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:opacity-60"
+                            className="response-submit btn btn-primary btn-lg mt-6 w-full gap-2"
+                            aria-busy={phase === "submitting"}
                             disabled={phase !== "ready"}
                         >
-                            <Send size={16} aria-hidden="true" />
+                            {phase === "submitting"
+                                ? <Loader2 size={17} className="motion-safe:animate-spin" aria-hidden="true" />
+                                : <Send size={16} aria-hidden="true" />}
                             {phase === "submitting" ? "Submitting…" : editing?"Update response":"Submit response"}
                         </button>
                         {!user && (

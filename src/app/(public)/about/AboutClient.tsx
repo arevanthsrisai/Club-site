@@ -104,7 +104,7 @@ export default function AboutClient({ team, roles }: AboutClientProps) {
                         { name: "Vadde Venkatasai", img: "vadde-venkatasai.jpg" },
                         { name: "Vivek Vignesh Baggam", img: "vivek-vignesh-baggam.jpg" }
                     ].map((founder, i) => (
-                        <div key={i} className="relative group w-full max-w-sm h-full">
+                        <div key={i} data-reveal className="relative group w-full max-w-sm h-full">
                             <div className="relative h-full bg-amber-400/5 rounded-2xl p-6 border border-amber-300/20 flex flex-col items-center text-center">
                                 <div className="w-24 h-24 rounded-full border-2 border-yellow-500/50 mb-4 overflow-hidden shadow-[0_0_15px_rgba(234,179,8,0.3)] relative">
                                     <Image

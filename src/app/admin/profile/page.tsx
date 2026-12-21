@@ -1,9 +1,11 @@
 
 "use client";
 
+import { assertWritable } from "@/lib/preview";
 import { useState, useEffect, useRef } from "react";
 import { useAuth, signOut } from "@/lib/auth";
 import { updateAdminProfileData, logActivity, deleteFileByUrl } from "@/lib/api";
+import { extractMediaKey } from "@/lib/storageValidation";
 import { uploadMedia } from "@/lib/mediaUpload";
 import { getAuthHeaders } from "@/lib/authHeaders";
 import { updatePassword, reauthenticateWithCredential, EmailAuthProvider } from "firebase/auth";
@@ -47,6 +49,13 @@ export default function AdminProfilePage() {
 
     const [loading, setLoading] = useState(false);
     const [imageFile, setImageFile] = useState<File | null>(null);
+    const [imagePreview, setImagePreview] = useState<string | null>(null);
+    useEffect(() => {
+        if (!imageFile) { setImagePreview(null); return; }
+        const url = URL.createObjectURL(imageFile);
+        setImagePreview(url);
+        return () => URL.revokeObjectURL(url);
+    }, [imageFile]);
     const [progress, setProgress] = useState(0);
     const [message, setMessage] = useState("");
 
@@ -72,7 +81,7 @@ export default function AdminProfilePage() {
 
     // Calculate Tenure
     const calculateTenure = () => {
-        if (!profile?.approvedAt) return { progress: 0, daysLeft: 1095, label: "Not yet active" };
+        if (!profile?.approvedAt) return { progress: 0, daysLeft: 730, label: "Not yet active" };
 
         const approvalDate = profile.approvedAt.toDate();
         const now = new Date();
@@ -136,18 +145,6 @@ export default function AdminProfilePage() {
             if (imageFile) {
                 // Upload new image to B2 through the secured server route
                 newPhotoURL = (await uploadMedia(imageFile, "profiles", (p) => setProgress(p))).url;
-
-                // Delete old image if it exists and is different from the new one (and not null)
-                if (photo && photo !== newPhotoURL) {
-                    await deleteFileByUrl(photo);
-                    // Legacy Firebase URLs still clear via Firestore-only cleanup above;
-                    // B2 objects for the previous photo are removed server-side:
-                    await fetch("/api/admin/delete-b2", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json", ...(await getAuthHeaders()) },
-                        body: JSON.stringify({ url: photo }),
-                    }).catch(() => undefined);
-                }
             }
 
             await updateAdminProfileData(user.uid, {
@@ -168,6 +165,7 @@ export default function AdminProfilePage() {
             await logActivity(user.uid, name, "Updated their profile")
                 .catch(err => console.warn("Profile audit log skipped:", err));
 
+            let synchronized = true;
             // If the user is in Ex-Core, sync their profile to ex_core_members.
             // The fixed ExCoreMember role counts too: self-service profiles
             // created from the Ex-Core settings page may not carry exCoreAt.
@@ -180,12 +178,38 @@ export default function AdminProfilePage() {
                         // category/role history are edited on the Ex-Core settings page.
                         body: JSON.stringify({ name, photoURL: newPhotoURL || photo, socials: { linkedin, github, instagram} }),
                     });
-                    if (!res.ok) { console.warn("Failed to sync Ex-Core profile update:", await res.text()); }
-                } catch (e) {
-                    console.warn("Failed to sync Ex-Core profile:", e);
+                    synchronized = res.ok;
+                } catch {
+                    synchronized = false;
                 }
             }
 
+            // Keep the old photo until all documents referencing it were saved.
+            if (imageFile) {
+                setPhoto(newPhotoURL);
+                setImageFile(null);
+            }
+            if (!synchronized) {
+                setMessage("Profile saved, but the Ex-Core directory could not sync. Please save again.");
+                return;
+            }
+            if (imageFile && photo && photo !== newPhotoURL) {
+                try {
+                    const key = extractMediaKey(photo, window.location.href);
+                    if (key && ["profiles", "team_profiles", "avatars"].some(ns => key.startsWith(`${ns}/${user.uid}/`))) {
+                        const response = await fetch("/api/admin/delete-avatar", {
+                            method: "POST", headers: { "Content-Type": "application/json", ...(await getAuthHeaders()) },
+                            body: JSON.stringify({key}),
+                        });
+                        if (!response.ok) throw new Error("Cleanup failed");
+                    } else if (photo.startsWith("https://firebasestorage.googleapis.com/")) {
+                        await deleteFileByUrl(photo);
+                    }
+                } catch {
+                    setMessage("Profile saved. The previous image still needs cleanup.");
+                    return;
+                }
+            }
             setMessage("Profile updated successfully!");
         } catch (error) {
             console.error("Error updating profile:", error);
@@ -215,6 +239,7 @@ export default function AdminProfilePage() {
         try {
             const credential = EmailAuthProvider.credential(user.email, currentPass);
             await reauthenticateWithCredential(user, credential);
+            assertWritable();
             await updatePassword(user, newPass);
 
             await logActivity(user.uid, profile?.displayName || user.email!, "Changed their password")
@@ -258,9 +283,9 @@ export default function AdminProfilePage() {
 
 
                             <div className="relative w-full h-full rounded-full overflow-hidden border-4 border-blue-500/30 bg-gray-800">
-                                {photo || imageFile ? (
+                                {photo || imagePreview ? (
                                     <Image
-                                        src={imageFile ? URL.createObjectURL(imageFile) : photo!}
+                                        src={imagePreview || photo!}
                                         alt="Profile"
                                         fill
                                         sizes="128px"

@@ -17,11 +17,11 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { register } from 'node:module';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { registerHooks } from 'node:module';
+import { resolve } from './alias-resolver.mjs';
 import { readFileSync } from 'node:fs';
 
-register('./alias-resolver.mjs', pathToFileURL(fileURLToPath(new URL('.', import.meta.url))));
+registerHooks({ resolve });
 
 const source = readFileSync(new URL('../src/lib/objectStorage.ts', import.meta.url), 'utf8');
 

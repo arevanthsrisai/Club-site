@@ -66,7 +66,7 @@ export default function ExCoreClient({ members }: { members: ExCoreMember[] }) {
             </div>
 
             {yearGroups.length === 0 ? (
-                <p className="text-center text-gray-500">No Ex-Core members listed yet.</p>
+                <div className="directory-empty"><p>No Ex-Core members listed yet.</p></div>
             ) : (
                 yearGroups.map(group => (
                     <section key={group.year} className="mb-20 last:mb-8" aria-label={group.label}>

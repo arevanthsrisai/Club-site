@@ -4,12 +4,12 @@
 // Storage, and unrecognized variables like *_R2 must be ignored).
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { register } from 'node:module';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { registerHooks } from 'node:module';
+import { resolve } from './alias-resolver.mjs';
 
 // objectStorage.ts uses the app's "@/lib/..." TypeScript path alias; bridge it
 // for the raw Node test runner before importing the module.
-register('./alias-resolver.mjs', pathToFileURL(fileURLToPath(new URL('.', import.meta.url))));
+registerHooks({ resolve });
 
 const storage = await import('../src/lib/objectStorage.ts');
 

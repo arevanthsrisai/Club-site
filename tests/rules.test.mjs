@@ -278,6 +278,13 @@ test('forms: published public read, draft admin-only, no client writes', async (
   await assertFails(setDoc(doc(fs('s1'), 'form_submissions/x1'), { answers: {} }));
 });
 
+test('missing profile or role, absent permissions and malformed grants fail closed', async () => {
+  for (const uid of ['no-profile', 'unknown', 'legacy', 'malformed', 'empty']) {
+    await assertFails(uploadBytes(ref(st(uid), `gallery/denied-${uid}.png`), png, { contentType: 'image/png' }));
+  }
+  await assertSucceeds(uploadBytes(ref(st('media'), 'gallery/granted.png'), png, { contentType: 'image/png' }));
+});
+
 test('storage writes are admin-only except own avatar', async () => {
   await assertFails(uploadBytes(ref(st('s1'), 'events/x.png'), png, { contentType: 'image/png' }));
   await assertFails(uploadBytes(ref(st('s1'), 'gallery/e1/x.png'), png, { contentType: 'image/png' }));

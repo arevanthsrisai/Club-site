@@ -19,8 +19,10 @@ jobs:
     name: Lint, typecheck and build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -30,26 +32,30 @@ jobs:
       - run: npm run lint
       - run: npx tsc --noEmit
       - run: npm run build
-      - run: docker build --build-arg NEXT_PUBLIC_FIRESTORE_DATABASE_ID=demo-db -t relu:ci .
+      - run: docker build --build-arg NEXT_PUBLIC_FIREBASE_PROJECT_ID=demo-relu --build-arg NEXT_PUBLIC_FIRESTORE_DATABASE_ID=demo-db -t relu:ci .
       - name: Scan image and project for vulnerabilities and secrets
         run: |
-          docker run --rm -v "$PWD:/workspace:ro" aquasec/trivy:0.69.3 fs --scanners secret,misconfig --exit-code 1 --severity HIGH,CRITICAL /workspace
+          docker run --rm -v "$PWD:/workspace:ro" aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 fs --scanners secret,misconfig --exit-code 1 --severity HIGH,CRITICAL /workspace
           docker save relu:ci -o "$RUNNER_TEMP/relu.tar"
-          docker run --rm -v "$RUNNER_TEMP/relu.tar:/image.tar:ro" aquasec/trivy:0.69.3 image --input /image.tar --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed
+          docker run --rm -v "$RUNNER_TEMP/relu.tar:/image.tar:ro" aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --input /image.tar --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed
 
   rules:
     name: Security rules tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version-file: .nvmrc
           cache: npm
-      # The Firestore and Storage emulators run on Java.
-      - uses: actions/setup-java@v4
+      - name: Set up Temurin JDK 25 for Firebase emulators
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
-          java-version: 21
+          java-version: '25'
+          java-package: jdk
+      - run: java -version && javac -version
       - run: npm ci
       - run: npm run test:rules

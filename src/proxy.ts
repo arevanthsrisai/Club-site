@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 // Sets the Content-Security-Policy with a fresh nonce per request. Next.js reads the nonce
 // from the request header and adds it to its own scripts, so no 'unsafe-inline' is needed
 // for scripts. 'strict-dynamic' lets those scripts load Firebase's Google scripts.
+import { preview, previewAllows } from './lib/preview';
 import { workspacePath, canOpen } from './lib/accessPolicy';
 
 const hidden = () => new NextResponse('Not Found', { status: 404, headers: {
@@ -12,6 +13,13 @@ const hidden = () => new NextResponse('Not Found', { status: 404, headers: {
 export async function proxy(request: NextRequest) {
     const path = request.nextUrl.pathname;
     const origin = request.headers.get('origin');
+    if (preview) {
+        if (request.headers.get('host') !== 'localhost:3425') return hidden();
+        if (!previewAllows(path, request.method)) {
+            return NextResponse.json({ error: 'Read-only preview. Use the emulator for changes.' },
+                { status: 403, headers: { 'Cache-Control': 'no-store' } });
+        }
+    }
     if (path.startsWith('/api/')) {
         if (!['GET', 'HEAD'].includes(request.method)) {
             if (origin && origin !== (process.env.APP_ORIGIN || `https://${request.headers.get('host')}`)
@@ -48,7 +56,17 @@ export async function proxy(request: NextRequest) {
         "worker-src 'self' blob:",
         "media-src 'self' blob:",
         "img-src 'self' data: blob: https://relu-website-service-735268143198.us-central1.run.app https://firebasestorage.googleapis.com https://lh3.googleusercontent.com https://images.unsplash.com https://www.google-analytics.com https://www.googletagmanager.com",
-        `connect-src 'self' ${process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID === 'demo-relu' ? 'http://127.0.0.1:8197 http://127.0.0.1:9197' : ''} https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebase.com https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com`,
+        preview ? [
+            "connect-src 'self' ws://localhost:3425",
+            'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword',
+            'https://identitytoolkit.googleapis.com/v1/accounts:lookup',
+            'https://identitytoolkit.googleapis.com/v1/recaptchaParams',
+            'https://identitytoolkit.googleapis.com/v2/recaptchaConfig',
+            'https://identitytoolkit.googleapis.com/v2/accounts/mfaSignIn:finalize',
+            'https://securetoken.googleapis.com/v1/token',
+            'https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel',
+            `https://firestore.googleapis.com/v1/projects/${process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID}/databases/${process.env.NEXT_PUBLIC_FIRESTORE_DATABASE_ID}/documents:runAggregationQuery`,
+        ].join(' ') : `connect-src 'self' ${process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID === 'demo-relu' ? 'http://127.0.0.1:8197 http://127.0.0.1:9197' : ''} https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebase.com https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com`,
         process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN ? `frame-src https://${process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN}` : "frame-src 'none'",
         // Our pages may never be framed (clickjacking) and forms may only post
         // back to this origin.
@@ -70,9 +88,13 @@ export async function proxy(request: NextRequest) {
     }
     const init = { request: { headers: requestHeaders } };
     const response = internal ? NextResponse.rewrite(target, init) : NextResponse.next(init);
-    // Keep this an internal route even when a reverse proxy or loopback alias
-    // differs from Next's server hostname. Never forward credentials externally.
-    if (internal && target.hostname === 'localhost' && request.headers.get('host') === `127.0.0.1:${target.port}`) {
+    // Next normalizes numeric loopback to localhost. The preview's listener is
+    // 127.0.0.1 even though its browser origin is localhost. Match the listener
+    // so Next does not issue a second public request to the blocked legacy path.
+    if (internal && target.hostname === 'localhost' && (
+        request.headers.get('host') === `127.0.0.1:${target.port}` ||
+        (preview && target.port === '3425' && request.headers.get('host') === 'localhost:3425')
+    )) {
         response.headers.set('x-middleware-rewrite', target.href.replace('://localhost:', '://127.0.0.1:'));
     }
     if (internal || path.startsWith('/auth/') || path === '/profile') {

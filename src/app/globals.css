@@ -22,10 +22,11 @@ body {
     background: var(--background);
 }
 
-/* Finite, server-rendered sky: no timers, per-star nodes or repaint loop. */
+/* The animated planes sit above the original distant sky. */
 .stars {
     position: fixed;
     inset: 0;
+    overflow: hidden;
     pointer-events: none;
     background:
         radial-gradient(ellipse 52% 62% at 38% 24%, #244cab26, transparent),

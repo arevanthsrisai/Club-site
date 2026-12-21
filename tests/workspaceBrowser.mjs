@@ -31,6 +31,16 @@ const errs=[];p.on('pageerror',e=>errs.push(e.message.slice(0,112)));p.on('conso
 try {
 await p.goto(origin+'/auth/login');await p.locator('input[type=email]').first().fill(cto.email);await p.locator('input[type=password]').fill(testPassword);await p.locator('button[type=submit]').first().click();
 await p.waitForURL(u=>!u.pathname.startsWith('/auth/'),{timeout:15000});const base=p.url();
+// Test the bookmark without printing the private destination or cookie values.
+assert.ok(base.startsWith(origin + '/') && !base.startsWith(origin + '/admin'));
+assert.equal((await p.request.get(origin + '/admin')).status(), 404);
+assert.equal((await fetch(base, {redirect:'manual'})).status, 404);
+const resume = await p.request.get(origin + '/api/session', {maxRedirects:0});
+assert.equal(resume.status(), 303);
+assert.ok(new URL(resume.headers().location, origin).href === base, 'session must resume the same workspace');
+assert.ok((await p.context().cookies()).some(cookie => cookie.name === '__Host-relu-session' &&
+    cookie.httpOnly && cookie.secure && cookie.sameSite === 'Strict'));
+console.log('PASS staff login, private resume, secure cookie and guest/legacy denial');
 const team=(await db.collection('events').where('title','==','Team integration').limit(1).get()).docs[0]?.id;
 assert.ok(team, 'Run localWorkspace.mjs first to seed team registration and attendance');
 for(const route of ['doomsday','','events','events/new','forms','forms/new','forms/registrations','students','admins','team','resources','gallery','messages','alumni','invitations','profile','settings','logs',...(team?['events/'+team+'/registrations','events/'+team+'/attendance']:[])]){

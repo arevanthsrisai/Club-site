@@ -1,3 +1,4 @@
+import { assertWritable } from "@/lib/preview";
 import { db } from "@/lib/firebase";
 import { collection, addDoc, query, orderBy, serverTimestamp, Timestamp, onSnapshot, deleteDoc, doc, updateDoc } from "firebase/firestore";
 import { ContactMessage } from "@/types";
@@ -5,6 +6,7 @@ import { ContactMessage } from "@/types";
 // --- Messages API ---
 
 export async function saveMessage(data: Omit<ContactMessage, "id" | "timestamp">) {
+    assertWritable();
     const docRef = await addDoc(collection(db, "messages"), {
         ...data,
         timestamp: serverTimestamp()
@@ -26,6 +28,7 @@ export function subscribeToMessages(callback: (messages: ContactMessage[]) => vo
  * allow updates that change the `solved` field.
  */
 export async function setMessageSolved(id: string, solved: boolean) {
+    assertWritable();
     await updateDoc(doc(db, "messages", id), {
         solved,
         solvedAt: solved ? Timestamp.now() : null,
@@ -38,12 +41,14 @@ export async function setMessageSolved(id: string, solved: boolean) {
  * reminder has lapsed so nothing falls through the cracks.
  */
 export async function setMessageReminder(id: string, reminderAt: Date | null) {
+    assertWritable();
     await updateDoc(doc(db, "messages", id), {
         reminderAt: reminderAt ? Timestamp.fromDate(reminderAt) : null,
     });
 }
 
 export async function deleteMessage(id: string) {
+    assertWritable();
     await deleteDoc(doc(db, "messages", id));
 }
 

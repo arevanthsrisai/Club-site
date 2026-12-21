@@ -88,7 +88,7 @@ main :is(input,textarea)::placeholder {color:#9aa9c5;}
 @keyframes light {from {opacity:.48} to {opacity:1}}
 @keyframes unfold {from {scale:.98;opacity:.25;translate:0 -8px} to {scale:1;opacity:1;translate:0 0}}
 @keyframes shift {to {translate:-5px 5px;opacity:.7}}
-@keyframes breathe {50%{opacity:.45;}}
+
 @media(prefers-reduced-motion:no-preference){
     html {scroll-behavior:smooth;}
     main > :first-child:not(.landing), .relu-modal[open]::backdrop {animation:light .26s ease-out;}
@@ -105,8 +105,8 @@ main :is(input,textarea)::placeholder {color:#9aa9c5;}
     .activation:has(input:active) .probe {transition-duration:60ms;}
     .fan {animation:shift 3.6s ease-in-out infinite alternate paused;}
     html:not([data-lite]) .activation[data-visible] .fan {animation-play-state:running;}
-    .stars::before { content:""; position:absolute; inset:0; background:radial-gradient(circle at 67px 80px,#b9d4ffb8 1px,transparent 1.5px) 0 0 / 238px 289px; animation:breathe 4s ease-in-out infinite; }
-    html[data-lite] .stars::before {animation:none;}
+
+
     :where(button,a,input,textarea,select), .surface, .event-card, .team-tile, .resource-card,.nav-item,.btn {transition:translate .24s var(--ease-out),scale .16s ease-out,background-color .18s,border-color .2s,box-shadow .2s,color .18s;}
     :is(.btn,button:not(:disabled),.nav-item):active {scale:.977;}
     :is(.btn,.club-feed,.team-tile) svg, .gallery-tile img, .resource-card img {transition:scale .35s var(--ease-out),translate .24s var(--ease-out);}

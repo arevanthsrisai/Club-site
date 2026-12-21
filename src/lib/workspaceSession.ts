@@ -2,7 +2,8 @@ import { getAdminAuth } from './firebaseAdmin';
 import { resolveAccount } from './serverAuthz';
 import { isRecent } from './accessPolicy';
 
-export const SESSION_COOKIE = '__Host-relu-session';
+export const SESSION_COOKIE = process.env.NEXT_PUBLIC_RELU_PREVIEW === 'readonly'
+    ? '__Host-relu-preview' : '__Host-relu-session';
 export const SESSION_SECONDS = 8 * 3600;
 
 export async function sessionAccount(cookie?: string) {

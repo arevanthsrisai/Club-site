@@ -1,3 +1,4 @@
+import { assertWritable } from "@/lib/preview";
 import { db } from "@/lib/firebase";
 import { addDoc, collection, query, orderBy, onSnapshot, limit, serverTimestamp } from "firebase/firestore";
 import { AuditLog } from "@/types";
@@ -7,6 +8,7 @@ import { AuditLog } from "@/types";
 // everyone's audit history or evict server events to record one profile edit.
 export async function logActivity(actorUid: string, actorName: string, action: string, details: Record<string, unknown> = {}) {
     try {
+        assertWritable();
         await addDoc(collection(db, "audit_logs"), {
             source: "client",
             action,

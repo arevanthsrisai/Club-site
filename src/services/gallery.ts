@@ -1,3 +1,4 @@
+import { assertWritable } from "@/lib/preview";
 import { db } from "@/lib/firebase";
 import { collection, doc, getDoc, getDocs, addDoc, deleteDoc, query, Timestamp, where, onSnapshot } from "firebase/firestore";
 import { GalleryImage } from "@/types";
@@ -22,6 +23,7 @@ export async function getEventGallery(eventId: string): Promise<GalleryImage[]> 
 }
 
 export async function addToGallery(image: Omit<GalleryImage, "id" | "timestamp">) {
+    assertWritable();
     const docRef = await addDoc(collection(db, "gallery"), {
         ...image,
         timestamp: Timestamp.now()
@@ -61,6 +63,7 @@ export async function deleteFromGallery(id: string) {
             }
         }
 
+        assertWritable();
         await deleteDoc(docRef);
     } catch (error) {
         console.error("Error deleting gallery item:", error);

@@ -1,11 +1,24 @@
 # Dockerfile build with Cloud Build for GCP Cloud Run
 steps:
+  # Validate the release inputs before pushing an image. The segment itself is
+  # only resolved by Cloud Run using its runtime identity, never by Cloud Build.
+  - name: 'node:26-alpine'
+    entrypoint: node
+    env:
+      - 'NEXT_PUBLIC_FIREBASE_API_KEY=$_NEXT_PUBLIC_FIREBASE_API_KEY'
+      - 'NEXT_PUBLIC_FIREBASE_PROJECT_ID=$_NEXT_PUBLIC_FIREBASE_PROJECT_ID'
+      - 'NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=$_NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN'
+      - 'NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=$_NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET'
+      - 'NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=$_NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID'
+      - 'NEXT_PUBLIC_FIREBASE_APP_ID=$_NEXT_PUBLIC_FIREBASE_APP_ID'
+    args: ['scripts/check-release.mjs', '$_NEXT_PUBLIC_SITE_URL', '$_ADMIN_ENTRY_VERSION', '$_NEXT_PUBLIC_FIRESTORE_DATABASE_ID', '$_FIRESTORE_DATABASE_ID', '$_RELEASE_APPROVED']
+
   # Build the container image
   - name: gcr.io/cloud-builders/docker
     args:
       - 'build'
       - '-t'
-      - 'gcr.io/$PROJECT_ID/relu-website'
+      - 'gcr.io/$PROJECT_ID/relu-website:$BUILD_ID'
       - '--build-arg'
       - 'NEXT_PUBLIC_FIREBASE_API_KEY=$_NEXT_PUBLIC_FIREBASE_API_KEY'
       - '--build-arg'
@@ -30,7 +43,7 @@ steps:
   - name: gcr.io/cloud-builders/docker
     args:
       - 'push'
-      - 'gcr.io/$PROJECT_ID/relu-website'
+      - 'gcr.io/$PROJECT_ID/relu-website:$BUILD_ID'
 
   # Deploy to Cloud Run
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk
@@ -40,7 +53,7 @@ steps:
       - 'deploy'
       - 'relu-website-service'
       - '--image'
-      - 'gcr.io/$PROJECT_ID/relu-website'
+      - 'gcr.io/$PROJECT_ID/relu-website:$BUILD_ID'
       - '--region'
       - 'us-central1'
       - '--platform'
@@ -48,11 +61,11 @@ steps:
 
       # Add/update runtime variables without removing existing ones
       - '--update-env-vars'
-      - 'CLUB_TIMEZONE=$_CLUB_TIMEZONE,EMAIL_USER=$_EMAIL_USER,B2_S3_ENDPOINT=$_B2_S3_ENDPOINT,B2_REGION=$_B2_REGION,B2_BUCKET_NAME=$_B2_BUCKET_NAME,FIRESTORE_DATABASE_ID=$_FIRESTORE_DATABASE_ID'
+      - 'APP_ORIGIN=$_NEXT_PUBLIC_SITE_URL,CLUB_TIMEZONE=$_CLUB_TIMEZONE,EMAIL_USER=$_EMAIL_USER,B2_S3_ENDPOINT=$_B2_S3_ENDPOINT,B2_REGION=$_B2_REGION,B2_BUCKET_NAME=$_B2_BUCKET_NAME,FIRESTORE_DATABASE_ID=$_FIRESTORE_DATABASE_ID'
 
       # Add/update secrets without removing existing secret mappings
       - '--update-secrets'
-      - 'EMAIL_PASS=email-pass:latest,FIREBASE_ADMIN_KEY=firebase-admin-key:latest,B2_APPLICATION_KEY_ID=b2-application-key-id:latest,B2_APPLICATION_KEY=b2-application-key:latest'
+      - 'ADMIN_ENTRY_SEGMENT=relu-admin-entry:$_ADMIN_ENTRY_VERSION,EMAIL_PASS=email-pass:latest,FIREBASE_ADMIN_KEY=firebase-admin-key:latest,B2_APPLICATION_KEY_ID=b2-application-key-id:latest,B2_APPLICATION_KEY=b2-application-key:latest'
 
       # AUTOMATIC BIRTHDAY MAIL on Cloud Run (optional, documented but OFF
       # until you follow these three steps — do not uncomment early, a missing
@@ -67,7 +80,7 @@ steps:
       # the CTO can still send manually from the admin dashboard.
 
 images:
-  - 'gcr.io/$PROJECT_ID/relu-website'
+  - 'gcr.io/$PROJECT_ID/relu-website:$BUILD_ID'
 
 substitutions:
   # Firebase values embedded into the browser bundle during the Docker build
@@ -76,6 +89,9 @@ substitutions:
   _NEXT_PUBLIC_FIRESTORE_DATABASE_ID: '(default)'
 
   # Cloud Run runtime environment variables
+  # Automatic deployment on push to main: _RELEASE_APPROVED defaults to 'false' to prevent accidental deployment.
+  _RELEASE_APPROVED: 'false' # auto-deploy disabled
+  _ADMIN_ENTRY_VERSION: '' # required pinned version of relu-admin-entry
   _FIRESTORE_DATABASE_ID: '(default)'
   _CLUB_TIMEZONE: 'Asia/Kolkata'
   _EMAIL_USER: 'reluavv@gmail.com'

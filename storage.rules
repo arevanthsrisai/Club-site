@@ -17,20 +17,25 @@ service firebase.storage {
     }
 
     function roleGrants(role, permission) {
-      let grants = firestore.get(/databases/(default)/documents/club_roles/$(role)).data.permissions;
-      return grants is list && permission in grants;
+      let record = firestore.get(/databases/(default)/documents/club_roles/$(role));
+      return record != null && record.data is map
+        && record.data.get('permissions', null) is list && permission in record.data.permissions;
     }
 
     function permitted(a, permission) {
-      return recentLogin() && a.status == 'active' && !('exCoreAt' in a)
-        && a.role is string && a.role.matches('[a-zA-Z0-9_-]{1,80}')
+      return a is map && recentLogin() && a.get('status', '') == 'active' && !('exCoreAt' in a)
+        && a.get('role', null) is string && a.role.matches('[a-zA-Z0-9_-]{1,80}')
         && !(a.role in ['pending', 'ExCoreMember'])
         && (a.role == 'CTO' || (inTerm(a) && roleGrants(a.role, permission)));
     }
 
+    function allowedFor(uid, permission) {
+      let record = firestore.get(/databases/(default)/documents/admins/$(uid));
+      return record != null && permitted(record.data, permission);
+    }
+
     function can(permission) {
-      return request.auth != null
-        && permitted(firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data, permission);
+      return request.auth != null && allowedFor(request.auth.uid, permission);
     }
 
     function image() {

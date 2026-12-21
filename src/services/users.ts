@@ -1,3 +1,4 @@
+import { assertWritable } from "@/lib/preview";
 import { db } from "@/lib/firebase";
 import { doc, getDoc, setDoc, serverTimestamp, collection, getCountFromServer } from "firebase/firestore";
 import { getAuthHeaders } from "@/lib/authHeaders";
@@ -17,6 +18,7 @@ export async function createUserProfile(uid: string, email: string, rollNo?: str
         ...(rollNo ? { rollNo } : {}),
         createdAt: serverTimestamp()
     };
+    assertWritable();
     await setDoc(doc(db, "users", uid), userProfile);
 }
 
@@ -74,6 +76,7 @@ export async function updateUserProfile(uid: string, data: Partial<UserProfile>)
         fields.email = normalizeEmail(email);
         fields.createdAt = serverTimestamp();
     }
+    assertWritable();
     await setDoc(doc(db, "users", uid), fields, { merge: true });
 }
 
@@ -97,12 +100,18 @@ export async function deleteUserData(uid: string) {
 export function subscribeToTotalUsers(callback: (count: number) => void) {
     // Use getCountFromServer to avoid downloading all user documents.
     // Poll every 30 seconds instead of real-time snapshot for a count display.
+    let stopped = false;
+    let pending = false;
     const fetchCount = async () => {
+        if (stopped || pending) return;
+        pending = true;
         try {
             const countSnap = await getCountFromServer(collection(db, "users"));
-            callback(countSnap.data().count);
+            if (!stopped) callback(countSnap.data().count);
         } catch {
-            console.warn("Student count unavailable");
+            if (!stopped) console.warn("Student count unavailable");
+        } finally {
+            pending = false;
         }
     };
 
@@ -110,5 +119,5 @@ export function subscribeToTotalUsers(callback: (count: number) => void) {
     const interval = setInterval(fetchCount, 30000); // Poll every 30s
 
     // Return unsubscribe function (clears the interval)
-    return () => clearInterval(interval);
+    return () => { stopped = true; clearInterval(interval); };
 }

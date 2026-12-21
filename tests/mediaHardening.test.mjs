@@ -46,7 +46,7 @@ const offline = globalThis.mediaTest = {};
 test.beforeEach(() => {
     calls.length = 0;
     delete offline.videoResult;
-    offline.ctx = { isAdmin: true, permissions: ["gallery.manage"] };
+    offline.ctx = {uid: "member-1",  isAdmin: true, permissions: ["gallery.manage"] };
     offline.send = async cmd => { calls.push(cmd.input); return {}; };
 });
 
@@ -209,6 +209,19 @@ function form(bytes, path, duplicate = false) {
     return new Request("https://club.test/api/", {method: "POST", body});
 }
 
+test("personal images use the authenticated UID; media permissions stay scoped", async () => {
+    offline.ctx = {uid:"owner-1",isAdmin:true,permissions:[]};
+    const saved = await upload(form(png, "profiles"));
+    assert.equal(saved.status, 200);
+    assert.match((await saved.json()).key, /^profiles\/owner-1\//);
+    assert.equal((await upload(form(png, "gallery"))).status,403);
+    offline.ctx.permissions = ["resources.manage"];
+    assert.equal((await upload(form(png,"resources/images"))).status,200);
+    assert.equal((await upload(form(png,"gallery"))).status,403);
+    offline.ctx = {uid:"member-1",isAdmin:false,scope:"onboarding",role:"pending",permissions:[]};
+    assert.equal((await upload(form(png,"team_profiles"))).status,403);
+});
+
 test("authorization runs before reading multipart bytes", async () => {
     offline.ctx = null;
     for (const route of [upload, galleryUpload, stashUpload]) {
@@ -255,12 +268,12 @@ test("invalid content cannot pass using only a magic prefix", async () => {
 });
 
 test("Ex-Core uploads stay restricted to real profile images", async () => {
-    offline.ctx = {isExCore: true, isAdmin: false, permissions: []};
+    offline.ctx = {uid: "member-1", isExCore: true, isAdmin: false, permissions: []};
     assert.equal((await upload(form(png, "event-images"))).status, 403);
     assert.equal((await upload(form(pdf, "profiles"))).status, 400);
     assert.equal((await upload(form(png, "avatars"))).status, 200);
     assert.equal(calls.length, 1);
-    assert.match(calls[0].Key, /^avatars\/[\w-]+\.(png|webp)$/);
+    assert.match(calls[0].Key, /^avatars\/member-1\/[\w-]+\.(png|webp)$/);
 });
 
 test("resource form paths accept the intended type, gallery identifies real AVIF as an image", async () => {
@@ -319,7 +332,7 @@ test("backfill never hands arbitrary stored keys to the video pipeline", async (
 });
 
 test("image import relies on effective permissions, not a stale CTO flag", async () => {
-    offline.ctx = {isAdmin: false, isExCore: true, isCTO: true, permissions: []};
+    offline.ctx = {uid: "member-1", isAdmin: false, isExCore: true, isCTO: true, permissions: []};
     assert.equal((await importImages(json({}))).status, 403);
 });
 
@@ -350,9 +363,9 @@ test("a failed transcode still stores original video and returns an honest, sani
 const { GET: status } = await import("../src/app/api/gallery/status/route.ts");
 test("storage capability checks reject non-admin handoff accounts even with an active profile", async () => {
     offline.asset = {role: "ExCoreMember", status: "active"};
-    offline.ctx = {isAdmin: false, isExCore: true, permissions: []};
+    offline.ctx = {uid: "member-1", isAdmin: false, isExCore: true, permissions: []};
     assert.equal((await status(mediaRequest())).status, 403);
-    offline.ctx = {isAdmin: true, permissions: ["gallery.manage"]};
+    offline.ctx = {uid: "member-1", isAdmin: true, permissions: ["gallery.manage"]};
     const res = await status(mediaRequest());
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("cache-control"), "private, no-store");
@@ -429,7 +442,7 @@ test("gallery video variants follow the master on deletion; raw recovery copies 
     offline.ctx = null;
     assert.equal((await serve(original)).status, 403);
     assert.equal(calls.length, 0);
-    offline.ctx = {isAdmin:true, permissions:["gallery.manage"]};
+    offline.ctx = {uid: "member-1", isAdmin:true, permissions:["gallery.manage"]};
     offline.send = async cmd => { calls.push(cmd.input); return stored(movie, "video/webm"); };
     assert.equal((await serve(original)).headers.get("cache-control"), "private, no-store");
     assert.equal((await galleryDelete(json({key:result.key,originalKey:result.originalKey}))).status, 200);

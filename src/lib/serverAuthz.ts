@@ -15,6 +15,7 @@ export interface ServerAuthContext {
      * routes it may use are its own profile self-service endpoints.
      */
     isExCore: boolean;
+    scope?: ReturnType<typeof accountScope>;
     permissions: string[];
 }
 

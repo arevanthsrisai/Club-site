@@ -59,7 +59,7 @@ export default async function ResourcesPage({
                         ))}
                     </ResourceSearch>
                 ) : (
-                    <div className="text-center py-20 bg-white/5 rounded-2xl border border-white/10">
+                    <div className="directory-empty">
                         <p className="text-xl text-gray-400">No {displayTitle.toLowerCase()} available yet.</p>
                         <p className="text-sm text-gray-500 mt-2">Try another category or check back later.</p>
                     </div>

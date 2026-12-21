@@ -4,7 +4,7 @@ Student site and staff workspace for the AI/ML and DSA club at Amrita Vishwa Vid
 
 ## Start here
 
-Use Node 26.15.1 (see `.nvmrc`), npm and the committed lockfile. The application uses Next.js 16.5.3 App Router, React 19.3.1, TypeScript, Tailwind, Firebase Authentication, Firestore, the Firebase Admin SDK, B2, Sharp and FFmpeg. Use Java 21+ for rules tests and install FFmpeg/ffprobe for local video processing. The Docker runner includes FFmpeg.
+Use Node 26.15.1 (see `.nvmrc`), npm and the committed lockfile. The application uses Next.js 16.5.3 App Router, React 19.3.1, TypeScript, Tailwind, Firebase Authentication, Firestore, the Firebase Admin SDK, B2, Sharp and FFmpeg. Use Temurin JDK 25 (Firebase Tools 16.0.1) for rules tests and install FFmpeg/ffprobe for local video processing. The Docker runner includes FFmpeg.
 
 ```sh
 npm ci
@@ -48,6 +48,29 @@ Do not store credentials in public variables, build arguments, the repository or
 
 ## Workspace and security
 
+### Two independent local modes
+
+- **Isolated development**: `http://127.0.0.1:3423`, demo-relu / demo-db, Auth 9197, Firestore 8197. Use the emulator setup below for all automated workflows and destructive tests. Never point QA scripts at the live project.
+- **Real Firebase preview** (Node version from `.nvmrc`): run `npm run dev:firebase -- ../Club-site/.env.local` from the upgrade checkout, or supply a private config path via `RELU_FIREBASE_ENV`. Sign in at `http://localhost:3425/auth/login` using your existing administrator credentials and enrolled MFA. Use **localhost**, not the numeric origin. Do not expose the dev server through a tunnel. The launcher binds only to loopback and runs a separate source snapshot; stop and restart after edits. If required by your environment, set `ADMIN_REQUIRE_MFA=true` before launch. Never disable an existing MFA requirement.
+- The launcher checks that the Admin key and public web app refer to the same project, and both Firestore IDs match. It only passes selected Firebase settings to Next, not email, analytics, object storage or cron credentials. It generates an independent segment each start unless `RELU_PREVIEW_SEGMENT` is supplied privately. The emulator environment and secrets do not carry over.
+- **Live reads are real**: Firebase rules, role records, approval dates, permissions, token verification and the server cookie still apply. Preview blocks content writes, Storage mutations, signup/reset, scheduled publication and non-allowlisted API requests. This is an application guard, not a replacement for IAM or Firebase rules. Only use trusted code and a trusted machine. Security operations remain real: sign-in metadata and login/logout audit records are updated; signing out revokes Firebase refresh tokens for this account across devices. Use the emulator for write workflows.
+- From any public page, open **Account options → Manage Club**. Each opening checks the verified token and session belong to the same active administrator. Only the session handler resolves the private destination. If the session expires, sign in again. Pending and former members retain their scoped entry only.
+
+### Release prerequisites (do not deploy during local testing)
+
+Follow [the release runbook](docs/RELEASE.md). The Cloud Build deployment gate defaults to off. Never enable `_RELEASE_APPROVED` for a fork, CI build or untrusted branch.
+
+Provision `relu-admin-entry` privately in Secret Manager. Use a random 48-character hex value without whitespace or a newline. Grant the Cloud Run runtime identity access to that secret only as needed. Set `_ADMIN_ENTRY_VERSION` to its **numeric** version, `_NEXT_PUBLIC_SITE_URL` to the canonical HTTPS origin, and use matching database IDs. These substitutions contain no segment value. Cloud Build rejects missing release inputs before image creation. Cloud Run receives `ADMIN_ENTRY_SEGMENT` by reference, and the container rejects malformed or missing configuration at startup. Set these inputs before triggering a release. To rotate, pin a new secret version and follow the rollout checks below.
+
+### Private entry and rotation
+
+- Use `/auth/login` on the configured origin. Bookmark `/api/session` on that same origin, not the private path. The session handler sends signed-out visitors to sign-in; after authentication, staff see only their allowed tools. The address bar after a successful staff sign-in shows the current private URL. Never paste it into an issue or screenshot.
+- Local development: in an ignored `.env.development.local` set `ADMIN_ENTRY_SEGMENT` to a unique random segment (e.g. 24 random bytes encoded as hex) and `APP_ORIGIN` to the exact browser origin, including scheme and port, without a trailing slash. Use the local emulator project and matching database IDs. Process environment overrides dotenv; update the launcher if it exports either variable. Restart Next.js. Do not mix `localhost` and `127.0.0.1` or use production credentials with a demo instance.
+- Production owner: on the **serving** Cloud Run revision, check `APP_ORIGIN` against the canonical HTTPS origin and `ADMIN_ENTRY_SEGMENT` against its server-only Secret Manager binding. Cloud Build references the pinned secret; the secret itself must already exist. Never use a `NEXT_PUBLIC_` key, plaintext build substitution, CLI argument containing the secret, or committed env file. Keep the existing MFA policy, runtime identity and other secret bindings. Grant secret access only to the service identity as needed.
+- For rotation, create a separate secret version, bind the new pinned version to an approved revision and switch traffic together. Check a fresh staff login, resume, role restrictions, logout, and 404s for the old URL and signed-out direct access. Keep the previous version for rollback. Rotating a URL does not revoke sessions; use normal revocation if necessary.
+- If login returns to a student profile, check the Firebase project, database, UID, active role, tenure and permissions. If the session exchange fails, check the exact origin, recent sign-in, required MFA and cookie acceptance. Never bypass these checks or publish a redirect from the legacy route.
+
+
 Sign in through the normal login page. Successful staff login resolves the destination server-side. The legacy entry is not a redirect. Missing or invalid configuration disables workspace admission. Change the segment on all instances together, then test a fresh sign-in; retain the previous setting for rollback. Never share it in public docs or screenshots. The URL is not an authorization grant. See [architecture and data boundaries](docs/ARCHITECTURE.md).
 
 Doomsday requires the active CTO, the matching session and a sign-in within five minutes. Review the proposed IDs before typing the confirmation. A plan expires in two minutes. Archive is not account suspension or a backup. Check the audit log before retrying a failed request. Test both transfer and recovery in staging, with a verified successor and an existing Activator role.
@@ -73,7 +96,7 @@ npm start
 
 `npm start` runs the standalone launcher. The rules command uses disposable Firestore and Storage emulators. Never run live storage deletion tests or account-management scripts as ordinary tests. For Auth/Firestore integration, run a separate local emulator configuration with `demo-relu`, Auth on 9197 and Firestore on 8197. Bind to 127.0.0.1, load the current rules and set `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9197` and `FIRESTORE_EMULATOR_HOST=127.0.0.1:8197` for the app and tests. Use project `demo-relu`, database `demo-db`, a fresh local entry segment and `APP_ORIGIN=http://127.0.0.1:3422`. Build with these public settings and start with `HOSTNAME=127.0.0.1 PORT=3422`.
 
-Run `node tests/localWorkspace.mjs` before `node tests/workspaceBrowser.mjs`. Run `node tests/formRetryBrowser.mjs` to drop the first successful form response and check that retrying preserves one record. These write disposable fixtures and exercise maintenance, authorization, rosters, attendance and forms. The browser test needs Chrome and Playwright (optional `PLAYWRIGHT_MODULE` module URL and `QA_SCREEN_DIR` ending in a separator). `node tests/mediaBrowser.mjs` uses Playwright, FFmpeg and local fixtures. Keep test tools outside the production image. Do not substitute production credentials if an emulator fails.
+Run `node tests/publicMotionBrowser.mjs` and `node tests/accountMenuBrowser.mjs` to exercise the split hero, starfield, keyboard interactions, reduced motion and staff-only menu. Run `node tests/localWorkspace.mjs` before `node tests/workspaceBrowser.mjs`. Run `node tests/formRetryBrowser.mjs` to drop the first successful form response and check that retrying preserves one record. These write disposable fixtures and exercise maintenance, authorization, rosters, attendance and forms. The browser test needs Chrome and Playwright (optional `PLAYWRIGHT_MODULE` module URL and `QA_SCREEN_DIR` ending in a separator). `node tests/mediaBrowser.mjs` uses Playwright, FFmpeg and local fixtures. Keep test tools outside the production image. Do not substitute production credentials if an emulator fails.
 
 ## Release and maintenance
 
