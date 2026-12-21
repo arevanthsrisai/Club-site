@@ -89,7 +89,7 @@ export default function ContactPage() {
                     </p>
                 </div>
 
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-12">
+                <div className="contact-grid grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-12">
                     {/* Contact Info */}
                     <div className="space-y-6">
                         {/* Info Cards */}

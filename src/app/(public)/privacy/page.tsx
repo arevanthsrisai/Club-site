@@ -1,7 +1,7 @@
 export default function PrivacyPage() {
     return (
         <div className="min-h-screen pt-28 md:pt-36 pb-20 px-5">
-            <div className="max-w-[72ch] mx-auto">
+            <div className="reading max-w-[72ch] mx-auto">
                 <div className="mb-12">
                     <h1 className="text-3xl md:text-5xl font-bold tracking-tight text-white mb-4">Privacy Policy</h1>
                     <p className="text-gray-400">Last Updated: December 2024</p>

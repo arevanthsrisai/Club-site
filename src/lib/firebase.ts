@@ -25,7 +25,9 @@ const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 export const storage = getStorage(app);
 // Password and TOTP sign-in need no OAuth popup resolver or Google iframe.
 export const auth = initializeAuth(app, {
-    persistence: [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence],
+    persistence: process.env.NEXT_PUBLIC_RELU_PREVIEW === 'readonly'
+        ? [browserSessionPersistence]
+        : [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence],
 });
 const demo = typeof window !== 'undefined' && window.location.hostname === '127.0.0.1' && firebaseConfig.projectId === 'demo-relu';
 if (demo && !auth.emulatorConfig) connectAuthEmulator(auth, 'http://127.0.0.1:9197', { disableWarnings: true });
@@ -82,13 +84,7 @@ export const db: Firestore = new Proxy({} as Firestore, {
 // Analytics sets cookies, so it only starts once the visitor accepts them (see CookieConsent).
 export function enableAnalytics() {
     if (typeof window === "undefined") return;
-    if (!analyticsEnabled) {
-        // Debug-level, not an error: GA simply isn't configured for this project.
-        console.debug(
-            "Analytics skipped: NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID is not set"
-        );
-        return;
-    }
+    if (!analyticsEnabled) return;
     void import('firebase/analytics').then(async ({ isSupported, getAnalytics }) => {
         if (await isSupported()) getAnalytics(app);
     }).catch(() => console.warn('Analytics unavailable'));

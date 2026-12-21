@@ -1,3 +1,4 @@
+import { assertWritable } from "@/lib/preview";
 import { db } from "@/lib/firebase";
 import { doc, getDoc, onSnapshot, setDoc, updateDoc } from "firebase/firestore";
 
@@ -31,6 +32,7 @@ export async function getOnboardingConfig(): Promise<OnboardingConfig> {
 
 export async function updateOnboardingConfig(data: OnboardingConfig) {
     // Merge true allows us to update parts of it if needed, but here we likely replace arrays
+    assertWritable();
     await setDoc(doc(db, "settings", SETTINGS_DOC_ID), data, { merge: true });
 }
 
@@ -70,5 +72,6 @@ export function subscribeToBirthdayEmailSettings(callback: (settings: BirthdayEm
 }
 
 export async function setBirthdayEmailsAutomatic(automatic: boolean) {
+    assertWritable();
     await setDoc(doc(db, "settings", BIRTHDAY_SETTINGS_DOC_ID), { automatic }, { merge: true });
 }

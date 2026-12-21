@@ -1,3 +1,4 @@
+import { assertWritable } from "@/lib/preview";
 import { auth } from "./firebase";
 import {
     signInWithEmailAndPassword,
@@ -40,6 +41,7 @@ export async function signIn(email: string, pass: string) {
 export async function signUp(email: string, pass: string) {
     const normalized = normalizeIncomingEmail(email);
     try {
+        assertWritable();
         const userCredential = await createUserWithEmailAndPassword(auth, normalized, pass);
         // Create user profile in Firestore using the normalized address
         await createAdminProfile(userCredential.user.uid, normalized);

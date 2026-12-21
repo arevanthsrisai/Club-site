@@ -1,3 +1,4 @@
+import { assertWritable } from "@/lib/preview";
 import { db } from "@/lib/firebase";
 import { doc, getDoc, setDoc, serverTimestamp, collection, getCountFromServer } from "firebase/firestore";
 import { getAuthHeaders } from "@/lib/authHeaders";
@@ -17,6 +18,7 @@ export async function createUserProfile(uid: string, email: string, rollNo?: str
         ...(rollNo ? { rollNo } : {}),
         createdAt: serverTimestamp()
     };
+    assertWritable();
     await setDoc(doc(db, "users", uid), userProfile);
 }
 
@@ -74,6 +76,7 @@ export async function updateUserProfile(uid: string, data: Partial<UserProfile>)
         fields.email = normalizeEmail(email);
         fields.createdAt = serverTimestamp();
     }
+    assertWritable();
     await setDoc(doc(db, "users", uid), fields, { merge: true });
 }
 

@@ -1,0 +1,170 @@
+/* Events and event galleries. Keep the grid's first paint visible; Motion
+   handles subsequent reordering and the native dialog owns its backdrop. */
+.event-tools { margin-bottom: 1.15rem; }
+.event-tools [role="group"] {
+    gap: .15rem;
+    padding: 3px;
+    border-radius: 2rem;
+    background: #0a1223;
+    box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.event-filter { color: #c2cee5; }
+.event-filter:is(:hover, [aria-pressed="true"]) { color: #fff; }
+.event-filter[aria-pressed="false"]:hover { background: #a3c2ff10; }
+.event-filter-light {
+    pointer-events: none;
+    background: linear-gradient(108deg, #1753a2, #4941a6);
+    box-shadow: inset 0 0 0 1px #a7dfff70, inset 0 1px #cbfaff50, 0 3px 16px #3953cb45;
+}
+.event-tools input::-webkit-search-cancel-button { display: none; }
+.event-count {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    max-width: 80rem;
+    margin: 0 auto 1.35rem;
+    color: #b1c3e2;
+    font-variant-numeric: tabular-nums;
+}
+.event-count::before, .event-count::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, #88caff55);
+}
+.event-count::after { background: linear-gradient(90deg, #ab9aff55, transparent); }
+
+.event-grid .event-card {
+    --card-ink: #0d162b;
+    background: linear-gradient(160deg, var(--card-ink) 55%, #121931);
+    border-color: #94bfff38;
+    box-shadow: 0 12px 32px #02071838, inset 0 1px #b8d9ff14;
+}
+.event-card .event-art {
+    background: radial-gradient(ellipse at 48% 65%, #223f72, transparent 72%), #0c1326;
+}
+.event-card .event-art img[src*="banner.png"] { padding: 2.8rem 1.5rem 2.3rem; }
+.event-shade {
+    background: linear-gradient(180deg, #03081560, transparent 34%, transparent 48%, #051024ce 83%, var(--card-ink));
+}
+.event-phase {
+    display: inline-flex;
+    align-items: center;
+    gap: .42rem;
+    padding: .3rem .65rem;
+    font-size: .78rem;
+    font-weight: 600;
+    color: #d4ddf0;
+    background: #081124ed;
+    border: 1px solid #afcaff47;
+    border-radius: 2rem;
+}
+.event-phase::before {
+    content: "";
+    width: .4rem;
+    height: .4rem;
+    border-radius: 50%;
+    background: currentColor;
+}
+.event-phase[data-status="ongoing"] { color: #7ff6d5; }
+.event-phase[data-status="ongoing"]::before { box-shadow: 0 0 9px #59ffdf; }
+.event-phase[data-status="upcoming"] { color: #9fe8ff; }
+.event-date { color: #dbeaff; font-variant-numeric: tabular-nums; }
+.event-date svg { color: #8cddff; }
+.event-name {
+    font: 650 clamp(1.3rem, 1.8vw, 1.5rem)/1.2 var(--display);
+    color: #f5f8ff;
+    letter-spacing: -.028em;
+}
+.event-card > :last-child > .event-summary {
+    padding: 0;
+    border: 0;
+    margin: .65rem 0 1.25rem;
+    color: #c0cde6;
+    font-size: .94rem;
+    line-height: 1.55;
+}
+.event-card > :last-child > .event-footer { color: #b9c7e0; }
+.event-footer > :last-child { color: #93ddff; }
+
+/* Deliberately replace experience.css's unfold/rise on these nodes only. */
+.relu-modal[open] > .showcase-panel:first-child,
+.photo-view > .photo-stage:first-child { animation: none; transform-origin: center; }
+.relu-modal > .showcase-panel {
+    border: 1px solid #95beff50;
+    background: #0b1326;
+    box-shadow: 0 30px 100px #000a, 0 0 60px #294baf21;
+}
+.relu-modal > .event-panel { max-height: min(90dvh, 100%); }
+.event-panel-shade { background: linear-gradient(to top, #0b1326, #050b1bcc 52%, #02071440); }
+.event-panel h2 { font-family: var(--display); letter-spacing: -.035em; }
+
+.gallery-tile { border-color: #94bfff40; box-shadow: 0 8px 24px #0003; }
+.photo-thumb { cursor: zoom-in; }
+.photo-expand {
+    background: #061026e6;
+    color: #e6f6ff;
+    border: 1px solid #b7d4ff52;
+    box-shadow: 0 3px 12px #02071250;
+}
+.photo-stage {
+    height: min(72dvh, 760px, calc(100dvh - 7rem));
+    background: #030711;
+    touch-action: pan-y pinch-zoom;
+}
+.photo-stage img { -webkit-user-drag: none; }
+.photo-controls { border-top: 1px solid var(--hairline); }
+.photo-controls button {
+    flex-shrink: 0;
+    background: #15233e;
+    border: 1px solid #abceff30;
+    color: #deeeff;
+}
+.photo-controls button:is(:hover, :focus-visible):enabled {
+    background: #203663;
+    border-color: #8adfff8c;
+}
+.photo-count { min-width: 4.5rem; color: #e1ecff; }
+
+/* Move the light's center without a React render. The existing hover lift
+   and gallery scale live in experience.css, separate from list transforms. */
+@media (hover: hover) and (pointer: fine) {
+    .event-grid .event-card:hover, .gallery-tile:has(.photo-thumb:hover) {
+        border-color: #85ddff99;
+        box-shadow: 0 16px 36px #01051a70, 0 0 24px #4d9aff1c;
+    }
+    .photo-thumb:hover .photo-expand { color: #9feaff; border-color: #9beaffad; }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    .showcase-light::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        border-radius: inherit;
+        background: radial-gradient(17rem circle at var(--light-x, 50%) var(--light-y, 30%), #75dfff20, transparent 85%);
+        opacity: 0;
+        transition: opacity .28s var(--ease-out);
+    }
+    .showcase-light:hover::after { opacity: 1; }
+    .showcase-light img { transform-origin: var(--light-x, 50%) var(--light-y, 50%); }
+    .event-art img { transition: scale .55s var(--ease-out); }
+    .event-card:hover .event-art img { scale: 1.05; }
+    .event-footer svg, .photo-expand { transition: translate .28s var(--ease-out), color .2s, border-color .2s; }
+    .event-card:hover .event-footer svg { translate: 2px -2px; }
+    .photo-thumb:hover .photo-expand { translate: -3px -3px; }
+    .gallery-tile { transition: border-color .22s, box-shadow .24s; }
+}
+@media (max-width: 960px) {
+    .event-tools .event-filter { flex: 1 1 auto; }
+}
+@media (max-width: 375px) {
+    .event-tools [role="group"] button { padding-inline: .35rem; }
+    .photo-count { min-width: 3.25rem; }
+    .photo-controls { gap: .25rem; padding-inline: .5rem; }
+}
+@media (forced-colors: active) {
+    .event-shade, .event-panel-shade { background: Canvas; }
+    .event-date, .event-phase, .event-card .type-chip { background: Canvas; color: CanvasText; }
+    .event-grid .event-card, .photo-controls button { border-color: ButtonText; }
+}

@@ -63,9 +63,11 @@ RUN mkdir .next && chown nextjs:nodejs .next
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
+COPY --from=builder /app/scripts/check-runtime.mjs ./check-runtime.mjs
+
 USER nextjs
 
 EXPOSE 8080
 
 # The Next.js standalone server.js binds to 0.0.0.0; Cloud Run sets PORT automatically.
-CMD ["node", "server.js"]
+CMD ["node", "--import", "./check-runtime.mjs", "server.js"]

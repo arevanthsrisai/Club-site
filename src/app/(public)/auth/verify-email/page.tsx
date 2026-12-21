@@ -1,5 +1,6 @@
 "use client";
 
+import { assertWritable } from "@/lib/preview";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { sendEmailVerification, reload } from "firebase/auth";
@@ -32,6 +33,7 @@ export default function VerifyEmailPage() {
         setLoading(true);
         setMessage("");
         try {
+            assertWritable();
             await sendEmailVerification(auth.currentUser);
             setMessage("Verification email sent! Check your inbox (and spam).");
         } catch (error: any) {

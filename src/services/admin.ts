@@ -1,3 +1,4 @@
+import { assertWritable } from "@/lib/preview";
 import { auth, db } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { collection, doc, getDoc, getDocs, setDoc, updateDoc, query, orderBy, where, onSnapshot, serverTimestamp, getCountFromServer } from "firebase/firestore";
@@ -46,6 +47,7 @@ export async function checkTenure(admin: AdminProfile): Promise<boolean> {
 
 export async function createAdminProfile(uid: string, email: string) {
     const normalized = normalizeEmail(email) ?? email;
+    assertWritable();
     await setDoc(doc(db, "admins", uid), {
         uid,
         email: normalized,
@@ -148,6 +150,7 @@ export async function replaceRoleHolder(uid: string, replace: string, role: stri
 }
 
 export async function updateAdminProfileData(uid: string, data: Partial<AdminProfile>) {
+    assertWritable();
     await updateDoc(doc(db, "admins", uid), data);
 }
 
@@ -171,6 +174,7 @@ export async function deleteAdmin(uid: string) {
 export async function createPendingRegistration(uid: string, email: string) {
     const normalized = normalizeIncomingEmail(email);
     // We use the UID as the document ID so we can easily link it to the Auth user
+    assertWritable();
     await setDoc(doc(db, "pending_registrations", uid), {
         email: normalized,
         requestedAt: serverTimestamp()
@@ -226,6 +230,7 @@ export async function purgeEventData(eventId: string) {
     const feedQuery = query(collection(db, "feedbacks"), where("eventId", "==", eventId));
     const feedSnap = await getDocs(feedQuery);
 
+    assertWritable();
     const batch = writeBatch(db);
 
     regsSnap.docs.forEach((d) => batch.delete(d.ref));

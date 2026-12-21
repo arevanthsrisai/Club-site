@@ -12,7 +12,7 @@ import { useEffect, useState } from "react";
 import {
     Mail, LogOut, LayoutDashboard, Calendar, ClipboardList, Users,
     BookOpen, Image as ImageIcon, Images, Shield, Home, Skull, X, MessageSquare,
-    GraduationCap, Activity, History, UserRound
+    GraduationCap, Activity, History, UserRound, Search
 } from "lucide-react";
 
 export default function Sidebar({ profile, email, onClose }: {
@@ -60,7 +60,13 @@ export default function Sidebar({ profile, email, onClose }: {
                     </button>
                 )}
             </div>
-            {!isExCore && <input type="search" aria-label="Find an admin tool" className="mb-4 min-h-11 w-full rounded-lg border border-white/15 bg-black/20 px-3 text-sm text-white" placeholder="Find an admin tool…" value={term} onChange={e=>setTerm(e.target.value)}/>}
+            {!isExCore && (
+                <label className="workspace-search">
+                    <Search size={16} aria-hidden="true" />
+                    <input type="search" aria-label="Find an admin tool" placeholder="Find an admin tool…"
+                        value={term} onChange={e => setTerm(e.target.value)} />
+                </label>
+            )}
             <nav aria-label="Account" className="mb-5 flex-1 space-y-1">
                 {isExCore ? (
                     /* Ex-Core accounts: own profile + own Ex-Core settings only. */
@@ -110,6 +116,7 @@ export default function Sidebar({ profile, email, onClose }: {
                         )}
                     </>
                 )}
+                {term.trim() && <p className="workspace-no-results" role="status">No matching tools. Try another name.</p>}
             </nav>
 
             <div className="pt-4 border-t border-white/10 space-y-2 mt-auto">
@@ -158,7 +165,7 @@ function NavLink({ search, href, icon, label, className, badge }: { search:strin
         <Link
             href={href}
             prefetch={false}
-            className={`flex items-center gap-3 min-h-11 px-3 py-2 rounded-xl text-sm font-medium transition-colors ${isActive ? "bg-blue-600 text-white" : className || "text-gray-300 hover:bg-white/5 hover:text-white"}`}
+            className={`workspace-link flex items-center gap-3 min-h-11 px-3 py-2 rounded-xl text-sm font-medium transition-colors ${isActive ? "bg-blue-600 text-white" : className || "text-gray-300 hover:bg-white/5 hover:text-white"}`}
             aria-current={isActive ? "page" : undefined}
         >
             <span aria-hidden="true">{icon}</span>

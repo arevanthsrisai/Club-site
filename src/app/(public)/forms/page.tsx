@@ -43,7 +43,7 @@ export default function FormsPage() {
                     <p className="text-sm">Could not load right now — check your connection and refresh.</p>
                 </div>
             ) : forms.length === 0 ? (
-                <div className="py-16 text-center text-gray-400">
+                <div className="directory-empty">
                     <FileQuestion size={40} className="mx-auto mb-4 text-gray-500" aria-hidden="true" />
                     <p className="text-sm">No forms are open right now. Check back soon.</p>
                 </div>

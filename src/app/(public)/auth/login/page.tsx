@@ -1,5 +1,6 @@
 "use client";
 
+import { assertWritable, preview } from "@/lib/preview";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { signInWithEmailAndPassword, sendPasswordResetEmail, getMultiFactorResolver, TotpMultiFactorGenerator, type MultiFactorResolver } from "firebase/auth";
@@ -45,11 +46,11 @@ export default function LoginPage() {
             const { getAdminProfile } = await import("@/services/admin");
             if (await getAdminProfile(user.uid)) {
                 const response = await fetch('/api/session', {
-                    method: 'POST', headers: { 'X-ReLU-Session': '1', Authorization: `Bearer ${await user.getIdToken()}` },
+                    method: 'POST', headers: { 'X-ReLU-Session': '1', Authorization: 'Bearer ' + await user.getIdToken() },
                 });
                 if (!response.ok) {
                     await auth.signOut();
-                    setError("Workspace access is unavailable. Check your sign-in method or contact the club.");
+                    setError("Workspace sign-in failed. Use the official site address and complete any verification steps. If this continues, contact the club.");
                     return;
                 }
                 const { destination } = await response.json();
@@ -86,6 +87,7 @@ export default function LoginPage() {
         setResetError("");
 
         try {
+            assertWritable();
             await sendPasswordResetEmail(auth, resetEmail);
             setResetStatus("sent");
         } catch (err: any) {
@@ -109,10 +111,10 @@ export default function LoginPage() {
 
                 <div className="text-center mb-8">
                     <h1 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-white to-gray-400">Welcome Back</h1>
-                    <p className="text-gray-400 mt-2 text-sm">Login to access your profile</p>
+                    <p className="text-gray-400 mt-2 text-sm">Sign in to continue to your profile or workspace.</p>
                 </div>
 
-                <form onSubmit={handleLogin} className="space-y-6">
+                <form onSubmit={handleLogin} aria-busy={loading} className="space-y-6">
                     <div className="space-y-2">
                         <label htmlFor="login-email" className="text-xs font-bold text-gray-500 uppercase tracking-wider">Email</label>
                         <div className="relative group">
@@ -133,7 +135,7 @@ export default function LoginPage() {
                     <div className="space-y-2">
                         <div className="flex items-center justify-between">
                             <label htmlFor="login-password" className="text-xs font-bold text-gray-500 uppercase tracking-wider">Password</label>
-                            <button
+                            {!preview && <button
                                 type="button"
                                 onClick={() => {
                                     setShowResetModal(true);
@@ -144,7 +146,7 @@ export default function LoginPage() {
                                 className="text-xs text-blue-400 hover:text-blue-300 font-medium transition-colors"
                             >
                                 Forgot Password?
-                            </button>
+                            </button>}
                         </div>
                         <div className="relative group">
                             <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 group-focus-within:text-blue-500 transition-colors" size={18} />
@@ -163,7 +165,7 @@ export default function LoginPage() {
                     {error && (
                         <div role="alert" className="bg-red-500/10 border border-red-500/20 rounded-lg p-3 flex items-start gap-3">
                             <AlertTriangle className="text-red-500 shrink-0" size={18} />
-                            <p className="text-red-400 text-xs font-bold">{error}</p>
+                            <p className="text-red-200 text-sm leading-relaxed">{error}</p>
                         </div>
                     )}
 
@@ -197,11 +199,11 @@ export default function LoginPage() {
                         disabled={loading || rateLimit.isLockedOut}
                         className="w-full bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-bold py-3 rounded-xl shadow-lg shadow-blue-500/20 transition-all transform hover:scale-[1.02] active:scale-[0.98] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                        {loading ? "Logging In..." : <>Login <ArrowRight size={18} /></>}
+                        {loading ? "Signing in…" : <>{factor ? "Verify code" : "Sign in"} <ArrowRight size={18} aria-hidden="true" /></>}
                     </button>
                 </form>
 
-                <div className="mt-6 text-center">
+                {preview ? <p className="mt-6 text-sm text-blue-200">Use your existing club account. Changes are disabled here. Signing out revokes other Firebase sessions for this account.</p> : <div className="mt-6 text-center">
                     <p className="text-gray-400 text-sm">
                         Don&apos;t have an account?{" "}
                         <Link href="/auth/signup" className="text-blue-400 hover:text-blue-300 font-bold transition-colors">
@@ -209,7 +211,7 @@ export default function LoginPage() {
                         </Link>
                     </p>
                     <Link href="/auth/request" className="mt-3 inline-block text-sm text-blue-300 hover:underline">Request club team access</Link>
-                </div>
+                </div>}
             </div>
 
             {/* Password Reset Modal */}

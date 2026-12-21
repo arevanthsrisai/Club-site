@@ -3,6 +3,9 @@ import { connection } from "next/server";
 import localFont from "next/font/local";
 import "./globals.css";
 import "./experience.css";
+import "./showcase.css";
+import "./feedback.css";
+import "./sky.css";
 import Motion from "@/components/ui/Motion";
 import { APP_METADATA } from "@/lib/constants";
 import Providers from "./providers";
@@ -51,8 +54,11 @@ export default async function RootLayout({
     // Render every page per request so the CSP nonce from proxy.ts can be applied.
     await connection();
     return (
-        <html lang="en">
+        <html lang="en" data-scroll-behavior="smooth">
             <body className={`${outfit.variable} ${spaceGrotesk.variable} font-sans`}>
+                {process.env.NEXT_PUBLIC_RELU_PREVIEW === 'readonly' && (
+                    <div className="preview-notice" role="note">Firebase preview · Live data · Editing disabled</div>
+                )}
                 <Motion />
                 <Providers>
                     {children}

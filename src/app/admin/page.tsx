@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link, {useAccess} from "@/components/admin/Workspace";
+import { preview as readOnlyPreview } from "@/lib/preview";
 import Metric from "@/components/admin/Metric";
 import RecentWork from "@/components/admin/RecentWork";
 import { useAuth } from "@/lib/auth";
@@ -120,14 +121,7 @@ export default function AdminDashboard() {
 
 /* ── Metric cards ───────────────────────────────────────────────────────── */
 
-type MetricColor = "blue" | "purple" | "yellow" | "amber";
-
-const METRIC_TONES: Record<MetricColor, string> = {
-    blue: "border-blue-500/25 bg-blue-500/10 text-blue-400",
-    purple: "border-purple-500/25 bg-purple-500/10 text-purple-400",
-    yellow: "border-yellow-500/25 bg-yellow-500/10 text-yellow-400",
-    amber: "border-amber-500/25 bg-amber-500/10 text-amber-400",
-};
+type MetricColor = "ice" | "lavender" | "cyan" | "amber";
 
 function MetricCard({
     href, title, value, icon, color, note, loading,
@@ -143,22 +137,21 @@ function MetricCard({
     return (
         <Link
             href={href}
-            className="metric group surface p-4 sm:p-5 hover:bg-white/10 hover:border-blue-400/40 transition-colors focus-visible:ring-2 focus-visible:ring-blue-400 outline-none"
+            className="metric surface min-w-0 p-4 sm:p-5"
+            data-tone={color}
             aria-label={`${title}: ${loading ? "loading" : value ?? 0}`}
         >
-            <div className="flex items-center justify-between mb-3">
-                <span className={`w-10 h-10 rounded-xl flex items-center justify-center ${METRIC_TONES[color]}`} aria-hidden="true">
-                    {icon}
-                </span>
-                <ChevronRight size={16} className="text-gray-600 group-hover:text-gray-300 transition-colors" aria-hidden="true" />
+            <div className="metric-heading">
+                <span aria-hidden="true">{icon}</span>
+                <span>{title}</span>
+                <ChevronRight size={16} aria-hidden="true" />
             </div>
             {loading || value == null ? (
-                <span className="block h-8 w-16 bg-white/10 rounded animate-pulse" aria-hidden="true" />
+                <span className="metric-loading block w-16 max-w-full bg-white/10 rounded motion-safe:animate-pulse" aria-hidden="true" />
             ) : (
-                <Metric key={value} value={value} />
+                <Metric value={value} />
             )}
-            <span className="block mt-2 text-xs uppercase tracking-wider text-gray-400 font-semibold">{title}</span>
-            {note && <span className="block mt-1 text-[11px] text-gray-500">{note}</span>}
+            {note && <span className="metric-note">{note}</span>}
         </Link>
     );
 }
@@ -185,12 +178,12 @@ function MetricRow({
             .join(" · ");
 
     return (
-        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4" role="group" aria-label="Club summary">
+        <div className="club-summary grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4" role="group" aria-label="Club summary">
             <MetricCard
                 href="~/events"
                 title="Events"
                 icon={<CalendarCheck size={20} />}
-                color="blue"
+                color="ice"
                 loading={events === null}
                 value={events?.total ?? null}
                 note={events ? (eventParts(events) || "no events yet") : undefined}
@@ -199,7 +192,7 @@ function MetricRow({
                 href="~/students"
                 title="Registered Students"
                 icon={<Globe size={20} />}
-                color="yellow"
+                color="lavender"
                 loading={userCount === null}
                 value={userCount}
                 note="site accounts"
@@ -208,16 +201,16 @@ function MetricRow({
                 href="~/admins"
                 title="Access Requests"
                 icon={<Inbox size={20} />}
-                color={pendingCount && pendingCount > 0 ? "amber" : "blue"}
+                color={pendingCount && pendingCount > 0 ? "amber" : "cyan"}
                 loading={pendingCount === null}
                 value={pendingCount}
-                note={pendingCount && pendingCount > 0 ? "approvals needed" : "inbox clear"}
+                note={pendingCount === null ? undefined : pendingCount > 0 ? "approvals needed" : "inbox clear"}
             />
             <MetricCard
                 href="~/messages"
                 title="Unanswered"
                 icon={<MessageSquare size={20} />}
-                color={unresolvedCount && unresolvedCount > 0 ? "amber" : "blue"}
+                color={unresolvedCount && unresolvedCount > 0 ? "amber" : "ice"}
                 loading={messages === null}
                 value={unresolvedCount}
                 note={messages ? `${messages.filter((m) => m.solved).length} answered · ${messages.filter((m) => m.reminderAt != null && m.reminderAt.seconds * 1000 <= Date.now()).length} follow-ups due` : undefined}
@@ -611,7 +604,7 @@ function BirthdayEmailsCard() {
                     <button
                         type="button"
                         onClick={sendNow}
-                        disabled={sending || pending === 0}
+                        disabled={readOnlyPreview || sending || pending === 0}
                         className="inline-flex items-center gap-2 rounded-lg border border-pink-500/30 bg-pink-500/10 px-3 py-2 text-xs font-semibold text-pink-300 hover:bg-pink-500/20 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                         aria-label={pending === 0
                             ? "Everyone with a birthday today has already been wished"
@@ -677,7 +670,7 @@ function BirthdayEmailsCard() {
                         aria-checked={automaticOn}
                         aria-labelledby="birthday-auto-label"
                         onClick={() => toggleAutomatic(!automaticOn)}
-                        disabled={!isCTO || savingAutomatic || automatic === null}
+                        disabled={readOnlyPreview || !isCTO || savingAutomatic || automatic === null}
                         title={isCTO ? undefined : "Only the CTO can change this"}
                         className={`relative inline-flex w-11 h-6 shrink-0 rounded-full border p-0.5 transition-colors focus-visible:ring-2 focus-visible:ring-pink-400 disabled:opacity-50 disabled:cursor-not-allowed ${automaticOn ? "bg-pink-600 border-pink-600" : "bg-black/40 border-white/20"}`}
                     >

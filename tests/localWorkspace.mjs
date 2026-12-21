@@ -166,10 +166,20 @@ for(const phase of ['draft','published','archived']) {
 }
 await expect(await call(cto,'/api/admin/events',{action:'delete',eventId:created.eventId}),200);
 for(const formId of [created.registrationFormId,created.feedbackFormId]) await expect(await call(cto,'/api/admin/forms/delete',{id:formId}),200);
+// Prime the schedule, insert a uniquely earliest fixture, then remove it.
+// A settled cached result would hide the insertion or expose a deleted event.
+await fetch(origin+'/api/events/next');
+const first = db.collection('events').doc();
+try {
+    await first.create({ title:'Schedule refresh', status:'ongoing', date:'2000-01-01', startsAt:1, publication:'published' });
+    assert.equal((await (await fetch(origin+'/api/events/next')).json()).id, first.id);
+} finally {
+    await first.delete();
+}
 const nextResponse = await fetch(origin+'/api/events/next');
 assert.equal(nextResponse.status,200);
 const preview = await nextResponse.json();
-assert.ok(preview && preview.id !== created.eventId);
+assert.ok(preview && preview.id !== created.eventId && preview.id !== first.id);
 assert.deepEqual(Object.keys(preview).sort(),['date','id','status','title','venue']);
 console.log('PASS Hackathon validation, draft isolation, public HTML, archive, deletion and schedule projection');
 await db.doc('admins/'+limited.uid).update({status:'suspended'});

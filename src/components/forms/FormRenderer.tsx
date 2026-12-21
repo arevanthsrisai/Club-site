@@ -7,6 +7,7 @@
  * number, boolean (checkbox) and string[] (multiChoice).
  */
 import { useId, useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
 import { AlertCircle, Asterisk, CalendarDays } from "lucide-react";
 import {searchFormStudents} from "@/services/forms";
 import { FORM_LIMITS, visibleFields, parseAttachment } from "@/lib/forms";
@@ -26,6 +27,7 @@ interface FormRendererProps {
 }
 
 export default function FormRenderer({ form, values, errors, onValueChange, onBlur, disabled }: FormRendererProps) {
+    const reduceMotion = useReducedMotion();
     const fields = visibleFields(form.fields,values);
     const required = fields.filter(field => field.required && field.type !== 'section');
     const answered = required.filter(field => {
@@ -36,12 +38,24 @@ export default function FormRenderer({ form, values, errors, onValueChange, onBl
     }).length;
     return (
         <div className="question-list space-y-6" role="group" aria-label="Form fields">
-            {required.length > 1 && <div className="answer-progress">
-                <label><span>Required questions answered</span><span>{answered} / {required.length}</span>
-                    <progress className="sr-only" max={required.length} value={answered}/>
-                </label>
-                <div aria-hidden="true"><span style={{transform:`scaleX(${answered/required.length})`}}/></div>
-            </div>}
+            {required.length > 1 && (
+                <div className="answer-progress" data-complete={answered === required.length}>
+                    <label>
+                        <span>Required questions answered</span>
+                        <span className="answer-count" key={`${answered}/${required.length}`}>
+                            {answered} / {required.length}
+                        </span>
+                        <progress className="sr-only" max={required.length} value={answered} />
+                    </label>
+                    <div aria-hidden="true">
+                        <motion.span
+                            initial={false}
+                            animate={{ scaleX: answered / required.length }}
+                            transition={{ duration: reduceMotion ? 0 : 0.32, ease: [0.2, 0.8, 0.25, 1] }}
+                        />
+                    </div>
+                </div>
+            )}
             {fields.map(field => field.type === "section" ? <div className="border-t border-white/20 pt-5" key={field.id}><h2 className="text-xl font-bold text-white break-words">{field.label}</h2><p className="text-sm text-gray-400">{field.helpText}</p></div> : (
                 <FieldInput
                     key={field.id}
@@ -73,23 +87,27 @@ function FieldInput({
     const [notice,setNotice]=useState("");
     const [students,setStudents]=useState<Awaited<ReturnType<typeof searchFormStudents>>>([]);
     const errId = `${id}-err`;
+    const helpId = `${id}-help`;
+    const describedBy = [error && errId, field.helpText && helpId, notice && `${id}-notice`]
+        .filter(Boolean).join(" ") || undefined;
 
-    const shell = "w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:border-blue-500/70 focus:ring-1 focus:ring-blue-500/40 disabled:opacity-50 transition-colors";
+    const shell = "answer-control w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3 text-white placeholder:text-gray-500 focus:outline-none focus:border-blue-500/70 focus:ring-1 focus:ring-blue-500/40 disabled:opacity-50 transition-colors";
     const inputProps = {
         id,
         disabled,
         "aria-invalid": error ? true : undefined,
-        "aria-describedby": error ? errId : undefined,
+        "aria-required": field.required || undefined,
+        "aria-describedby": describedBy,
         onBlur,
     } as const;
 
     return (
-        <div>
-            <label htmlFor={id} className="block text-sm font-semibold text-gray-200 mb-1.5">
+        <div className="answer-field" data-invalid={!!error}>
+            <label id={`${id}-label`} htmlFor={field.type === "multiChoice" ? undefined : id} className="answer-label block text-sm font-semibold mb-1.5">
                 {field.label}
                 {field.required && <span className="text-red-400 ml-1 inline-flex items-center" title="Required"><Asterisk size={14} aria-label="required" /></span>}
             </label>
-            {field.helpText && <p id={`${id}-help`} className="text-xs text-gray-400 mb-2">{field.helpText}</p>}
+            {field.helpText && <p id={helpId} className="answer-help mb-2">{field.helpText}</p>}
 
             {field.type === "time" && <input {...inputProps} type="time" className={shell} value={String(value ?? "")} onChange={e=>onChange(e.target.value)}/>}
             {field.type === "student" && <div className="space-y-2">
@@ -116,7 +134,7 @@ function FieldInput({
                 }}/>
                 <p className="text-sm text-gray-400">PDF or PNG, 128 KiB maximum. {parseAttachment(value)?.name}</p>
             </div>}
-            {notice && <p className="text-sm text-amber-300" role="status">{notice}</p>}
+            {notice && <p id={`${id}-notice`} className="answer-notice mt-2 text-sm text-amber-300" role="status">{notice}</p>}
             {field.type === "shortText" && (
                 <input
                     {...inputProps}
@@ -199,7 +217,7 @@ function FieldInput({
             {(field.type === "singleChoice" || field.type === "dropdown") && (
                 <select
                     {...inputProps}
-                    className={`${shell} appearance-none ${value ? "" : "text-gray-500"}`}
+                    className={`${shell} cursor-pointer`}
                     value={typeof value === "string" ? value : ""}
                     onChange={e => onChange(e.target.value)}
                 >
@@ -210,11 +228,11 @@ function FieldInput({
                 </select>
             )}
             {field.type === "multiChoice" && (
-                <fieldset className="space-y-2" aria-invalid={error ? true : undefined}>
+                <fieldset className="space-y-2" aria-labelledby={`${id}-label`} aria-describedby={describedBy} aria-invalid={error ? true : undefined}>
                     {field.options?.map(opt => {
                         const checked = Array.isArray(value) && value.includes(opt);
                         return (
-                            <label key={opt} className="flex items-center gap-3 rounded-xl bg-white/5 border border-white/10 px-4 py-2.5 cursor-pointer hover:bg-white/10 transition-colors">
+                            <label key={opt} className="answer-choice flex items-center gap-3 rounded-xl bg-white/5 border border-white/10 px-4 py-2.5 cursor-pointer hover:bg-white/10 transition-colors">
                                 <input
                                     type="checkbox"
                                     className="h-4 w-4 accent-blue-500"
@@ -238,27 +256,23 @@ function FieldInput({
                 </fieldset>
             )}
             {(field.type === "checkbox" || field.type === "terms") && (
-                <label className="flex items-start gap-3 rounded-xl bg-white/5 border border-white/10 px-4 py-3 cursor-pointer hover:bg-white/10 transition-colors">
+                <label className="answer-choice flex items-start gap-3 rounded-xl bg-white/5 border border-white/10 px-4 py-3 cursor-pointer hover:bg-white/10 transition-colors">
                     <input
+                        {...inputProps}
                         type="checkbox"
-                        id={id}
                         className="mt-0.5 h-4 w-4 accent-blue-500"
-                        aria-invalid={error ? true : undefined}
-                        aria-describedby={error ? errId : undefined}
                         checked={value === true}
-                        disabled={disabled}
                         onChange={e => onChange(e.target.checked)}
-                        onBlur={onBlur}
                     />
                     <span className="text-sm text-gray-300">
-                        {field.helpText && field.label === field.helpText ? field.label : field.label}
+                        {field.label}
                     </span>
                 </label>
             )}
 
             {error && (
-                <p id={errId} role="alert" className="flex items-center gap-1.5 text-xs text-red-400 mt-1.5">
-                    <AlertCircle size={13} className="shrink-0" aria-hidden="true" />
+                <p id={errId} role="alert" className="answer-error flex items-start gap-1.5 mt-2">
+                    <AlertCircle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
                     {error}
                 </p>
             )}

@@ -1,3 +1,4 @@
+import { assertWritable } from "@/lib/preview";
 import { db } from "@/lib/firebase";
 import { storage } from "@/lib/firebase";
 import { collection, doc, getDocs, getDoc, addDoc, deleteDoc } from "firebase/firestore";
@@ -33,6 +34,7 @@ export async function getResources(): Promise<Resource[]> {
 }
 
 export async function createResource(resource: Omit<Resource, "id">) {
+    assertWritable();
     const docRef = await addDoc(collection(db, "resources"), resource);
     return docRef.id;
 }
@@ -55,6 +57,7 @@ export async function deleteResource(id: string) {
         for (const url of urlsToDelete) {
             try {
                 const storageRef = ref(storage, url);
+                assertWritable();
                 await deleteObject(storageRef);
             } catch (err: any) {
                 // Ignore "object-not-found": the file may already be deleted
@@ -66,5 +69,6 @@ export async function deleteResource(id: string) {
     }
 
     // Delete the Firestore document
+    assertWritable();
     await deleteDoc(doc(db, "resources", id));
 }

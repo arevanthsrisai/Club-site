@@ -1,3 +1,4 @@
+import { assertWritable } from "@/lib/preview";
 import { storage } from "@/lib/firebase";
 import { ref, uploadBytesResumable, getDownloadURL, deleteObject } from "firebase/storage";
 
@@ -6,6 +7,7 @@ import { ref, uploadBytesResumable, getDownloadURL, deleteObject } from "firebas
 export async function uploadImage(file: File, path: string, onProgress?: (progress: number) => void): Promise<string> {
     try {
         const storageRef = ref(storage, `${path}/${Date.now()}-${file.name}`);
+        assertWritable();
         const uploadTask = uploadBytesResumable(storageRef, file);
 
         return new Promise((resolve, reject) => {
@@ -42,12 +44,13 @@ export async function deleteFileByUrl(url: string | undefined | null) {
         // Create a reference from the HTTPS URL directly
         // Firebase SDK handles parsing the URL to find the object location
         const fileRef = ref(storage, url);
+        assertWritable();
         await deleteObject(fileRef);
-        console.log(`Deleted file: ${url}`);
+
     } catch (error: any) {
         // Ignore "Object not found" errors (already deleted), throw others
         if (error.code === 'storage/object-not-found') {
-            console.warn(`File not found (already deleted?): ${url}`);
+
             return;
         }
         console.error("Error deleting file from storage:", error);

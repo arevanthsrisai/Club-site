@@ -1,6 +1,7 @@
 
 "use client";
 
+import { assertWritable } from "@/lib/preview";
 import { useState, useEffect, useRef } from "react";
 import { useAuth, signOut } from "@/lib/auth";
 import { updateAdminProfileData, logActivity, deleteFileByUrl } from "@/lib/api";
@@ -215,6 +216,7 @@ export default function AdminProfilePage() {
         try {
             const credential = EmailAuthProvider.credential(user.email, currentPass);
             await reauthenticateWithCredential(user, credential);
+            assertWritable();
             await updatePassword(user, newPass);
 
             await logActivity(user.uid, profile?.displayName || user.email!, "Changed their password")

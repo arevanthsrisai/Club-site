@@ -60,7 +60,8 @@ docs/
 deploy/
 
 # Scripts (debug/migration tools not needed at runtime)
-scripts/
+scripts/*
+!scripts/check-runtime.mjs
 !scripts/migrate-firebase-to-b2.mjs
 
 # Tests

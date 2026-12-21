@@ -1,3 +1,4 @@
+import { assertWritable } from "@/lib/preview";
 import { db } from "@/lib/firebase";
 import {
     collection, doc, addDoc, updateDoc, deleteDoc, getDocs,
@@ -8,6 +9,7 @@ import { Alumni } from "@/types";
 // --- CRUD Operations ---
 
 export async function createAlumni(data: Omit<Alumni, "id" | "createdAt">) {
+    assertWritable();
     const docRef = await addDoc(collection(db, "alumni"), {
         ...data,
         createdAt: Timestamp.now(),
@@ -16,10 +18,12 @@ export async function createAlumni(data: Omit<Alumni, "id" | "createdAt">) {
 }
 
 export async function updateAlumni(id: string, data: Partial<Omit<Alumni, "id" | "createdAt">>) {
+    assertWritable();
     await updateDoc(doc(db, "alumni", id), data);
 }
 
 export async function deleteAlumni(id: string) {
+    assertWritable();
     await deleteDoc(doc(db, "alumni", id));
 }
 

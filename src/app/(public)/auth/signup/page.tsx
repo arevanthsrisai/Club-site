@@ -1,5 +1,6 @@
 "use client";
 
+import { assertWritable } from "@/lib/preview";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { signUp } from "@/lib/auth";
@@ -64,10 +65,12 @@ export default function SignupPage() {
             const { createUserWithEmailAndPassword, getAuth } = await import("firebase/auth");
             const { auth } = await import("@/lib/firebase");
 
+            assertWritable();
             const userCredential = await createUserWithEmailAndPassword(auth, normalizedEmail, password);
             const user = userCredential.user;
 
             // Send Verification Email
+            assertWritable();
             await sendEmailVerification(user);
 
             // Create User Profile (Not Admin Profile)

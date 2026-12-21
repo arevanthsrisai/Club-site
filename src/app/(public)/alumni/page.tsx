@@ -70,7 +70,7 @@ export default async function AlumniPage() {
                                     return (
                                         <div
                                             key={alumnus.id}
-                                            className="group relative bg-white/5 border border-white/10 rounded-2xl p-6 hover:border-blue-500/30 hover:bg-white/[0.07] transition-colors flex flex-col h-full"
+                                            className="alumni-profile group relative bg-white/5 border border-white/10 rounded-2xl p-6 hover:border-blue-500/30 hover:bg-white/[0.07] transition-colors flex flex-col h-full"
                                         >
                                             {/* Avatar */}
                                             <div className="flex justify-center mb-4">
@@ -133,7 +133,7 @@ export default async function AlumniPage() {
                         </section>
                     ))
                 ) : (
-                    <div className="text-center py-20 bg-white/5 rounded-2xl border border-white/10">
+                    <div className="directory-empty">
                         <GraduationCap size={48} className="mx-auto text-gray-600 mb-4" />
                         <p className="text-xl text-gray-400">Alumni profiles coming soon.</p>
                         <p className="text-sm text-gray-500 mt-2">We&apos;re building a dedicated space for our past members.</p>
