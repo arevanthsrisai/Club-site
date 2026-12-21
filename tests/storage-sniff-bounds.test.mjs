@@ -14,10 +14,10 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { register } from 'node:module';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { registerHooks } from 'node:module';
+import { resolve } from './alias-resolver.mjs';
 
-register('./alias-resolver.mjs', pathToFileURL(fileURLToPath(new URL('.', import.meta.url))));
+registerHooks({ resolve });
 
 const storage = await import('../src/lib/objectStorage.ts');
 const { sniffMedia } = storage;

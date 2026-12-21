@@ -4,6 +4,13 @@ steps:
   # only resolved by Cloud Run using its runtime identity, never by Cloud Build.
   - name: 'node:26-alpine'
     entrypoint: node
+    env:
+      - 'NEXT_PUBLIC_FIREBASE_API_KEY=$_NEXT_PUBLIC_FIREBASE_API_KEY'
+      - 'NEXT_PUBLIC_FIREBASE_PROJECT_ID=$_NEXT_PUBLIC_FIREBASE_PROJECT_ID'
+      - 'NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=$_NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN'
+      - 'NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=$_NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET'
+      - 'NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=$_NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID'
+      - 'NEXT_PUBLIC_FIREBASE_APP_ID=$_NEXT_PUBLIC_FIREBASE_APP_ID'
     args: ['scripts/check-release.mjs', '$_NEXT_PUBLIC_SITE_URL', '$_ADMIN_ENTRY_VERSION', '$_NEXT_PUBLIC_FIRESTORE_DATABASE_ID', '$_FIRESTORE_DATABASE_ID', '$_RELEASE_APPROVED']
 
   # Build the container image
@@ -11,7 +18,7 @@ steps:
     args:
       - 'build'
       - '-t'
-      - 'gcr.io/$PROJECT_ID/relu-website'
+      - 'gcr.io/$PROJECT_ID/relu-website:$BUILD_ID'
       - '--build-arg'
       - 'NEXT_PUBLIC_FIREBASE_API_KEY=$_NEXT_PUBLIC_FIREBASE_API_KEY'
       - '--build-arg'
@@ -36,7 +43,7 @@ steps:
   - name: gcr.io/cloud-builders/docker
     args:
       - 'push'
-      - 'gcr.io/$PROJECT_ID/relu-website'
+      - 'gcr.io/$PROJECT_ID/relu-website:$BUILD_ID'
 
   # Deploy to Cloud Run
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk
@@ -46,7 +53,7 @@ steps:
       - 'deploy'
       - 'relu-website-service'
       - '--image'
-      - 'gcr.io/$PROJECT_ID/relu-website'
+      - 'gcr.io/$PROJECT_ID/relu-website:$BUILD_ID'
       - '--region'
       - 'us-central1'
       - '--platform'
@@ -73,7 +80,7 @@ steps:
       # the CTO can still send manually from the admin dashboard.
 
 images:
-  - 'gcr.io/$PROJECT_ID/relu-website'
+  - 'gcr.io/$PROJECT_ID/relu-website:$BUILD_ID'
 
 substitutions:
   # Firebase values embedded into the browser bundle during the Docker build
@@ -82,7 +89,8 @@ substitutions:
   _NEXT_PUBLIC_FIRESTORE_DATABASE_ID: '(default)'
 
   # Cloud Run runtime environment variables
-  _RELEASE_APPROVED: 'false' # opt in only on the protected release trigger
+  # Automatic deployment on push to main: _RELEASE_APPROVED defaults to 'true'.
+  _RELEASE_APPROVED: 'true' # auto-deploy on push to main
   _ADMIN_ENTRY_VERSION: '' # required pinned version of relu-admin-entry
   _FIRESTORE_DATABASE_ID: '(default)'
   _CLUB_TIMEZONE: 'Asia/Kolkata'

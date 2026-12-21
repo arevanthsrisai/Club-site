@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const srcRoot = fileURLToPath(new URL("../src/", import.meta.url));
 
-export async function resolve(specifier, context, nextResolve) {
+export function resolve(specifier, context, nextResolve) {
     if (specifier.startsWith("@/")) {
         const rel = specifier.slice(2);
         // Try the exact path, then TypeScript/JS extensions, then /index file.

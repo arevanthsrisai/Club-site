@@ -4,7 +4,7 @@ Target: one Ubuntu VPS behind Cloudflare. nginx serves static assets and
 proxies to the Next.js standalone server on `127.0.0.1:3000`. The Node
 process is supervised by systemd. Dockerfile and cloudbuild.yaml are for Cloud Run only.
 
-Before cutover, configure `ADMIN_ENTRY_SEGMENT` in the private runtime file and set
+Before cutover, match runtime `FIRESTORE_DATABASE_ID` to the build’s `NEXT_PUBLIC_FIRESTORE_DATABASE_ID`, configure `ADMIN_ENTRY_SEGMENT` in the private runtime file and set
 `APP_ORIGIN` to the canonical HTTPS origin matching the build’s `NEXT_PUBLIC_SITE_URL`.
 Never publish a private segment or use a proxy redirect for `/admin`. Verify the
 session and rollback checks in [the shared release runbook](../../docs/RELEASE.md).

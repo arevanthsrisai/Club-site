@@ -4,7 +4,7 @@ Student site and staff workspace for the AI/ML and DSA club at Amrita Vishwa Vid
 
 ## Start here
 
-Use Node 26.15.1 (see `.nvmrc`), npm and the committed lockfile. The application uses Next.js 16.5.3 App Router, React 19.3.1, TypeScript, Tailwind, Firebase Authentication, Firestore, the Firebase Admin SDK, B2, Sharp and FFmpeg. Use Java 21+ for rules tests and install FFmpeg/ffprobe for local video processing. The Docker runner includes FFmpeg.
+Use Node 26.15.1 (see `.nvmrc`), npm and the committed lockfile. The application uses Next.js 16.5.3 App Router, React 19.3.1, TypeScript, Tailwind, Firebase Authentication, Firestore, the Firebase Admin SDK, B2, Sharp and FFmpeg. Use Temurin JDK 25 (Firebase Tools 16.0.1) for rules tests and install FFmpeg/ffprobe for local video processing. The Docker runner includes FFmpeg.
 
 ```sh
 npm ci

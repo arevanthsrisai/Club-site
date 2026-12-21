@@ -40,9 +40,8 @@ function sanitizeFilename(name: string): string {
  * (profiles, avatars, team_profiles, gallery, event-covers, event-images,
  * resources, resource-thumbnails).
  *
- * Auth: Firebase ID token required; caller must be an approved admin holding
- * the "gallery.manage" permission (CTO always qualifies). Enforcement is
- * server-side via serverAuthz — hiding UI is never the security boundary.
+ * Authorize the selected namespace server-side. Personal images are isolated
+ * by the verified UID, never a folder supplied by the browser.
  *
  * Content is validated by magic bytes; the browser's MIME type is ignored.
  * Object keys are server-generated `<path>/<uuid>-<safeName><ext>` so an
@@ -55,9 +54,8 @@ export async function POST(request: Request) {
         // Authentication + authorization (server-side; never client-checked).
         const ctx = await getAdminContext(request);
         if (!ctx) return unauthorized();
-        // Ex-Core members may upload to profiles/avatars only (for their own public profile).
-        const isExCore = ctx.isExCore;
-        if (!hasPermission(ctx, 'gallery.manage') && !isExCore) return forbidden('gallery.manage');
+        const onboarding = ctx.scope === 'onboarding' && ctx.role !== 'pending';
+        if (!ctx.isAdmin && !ctx.isExCore && !onboarding) return forbidden('approved account');
 
         const config = getStorageConfig();
         if (!config) {
@@ -67,16 +65,22 @@ export async function POST(request: Request) {
 
         const { file, value: path } = await readMediaForm(request, 'path');
 
-        // Ex-Core members may only upload to profiles/avatars (their own profile picture).
-        if (isExCore && path !== 'profiles' && path !== 'avatars') {
-            return NextResponse.json({ error: 'Ex-Core accounts may only upload to profiles/avatars.' }, { status: 403 });
-        }
-
         // Validate namespace
         if (!isValidPath(path)) {
             return NextResponse.json({
                 error: `Invalid upload path. Allowed: ${ALLOWED_PATHS.join(', ')}`
             }, { status: 400 });
+        }
+
+        const personal = ['profiles', 'avatars', 'team_profiles'].includes(path);
+        const resource = path === 'resource-thumbnails' || path === 'resources' || path.startsWith('resources/');
+        if (personal) {
+            if (!/^[\w-]{1,64}$/.test(ctx.uid || '') ||
+                (ctx.isExCore && path === 'team_profiles') || (onboarding && path !== 'team_profiles')) {
+                return forbidden('personal image');
+            }
+        } else if (!hasPermission(ctx, 'gallery.manage') && !(resource && hasPermission(ctx, 'resources.manage'))) {
+            return forbidden('media namespace');
         }
 
         // Read and sniff real content — never trust the browser-provided type.
@@ -102,7 +106,8 @@ export async function POST(request: Request) {
         // Server-generated, traversal-proof object key: {path}/{uuid}-{safeName}{ext}
         const safeName = sanitizeFilename(file.name.replace(/\.[^.]+$/, ''));
         const ext = extFor(optimized.contentType) || extFor(sniffed.contentType) || '.bin';
-        const key = `${path}/${crypto.randomUUID()}-${safeName}${ext}`;
+        const folder = personal ? `${path}/${ctx.uid}` : path;
+        const key = `${folder}/${crypto.randomUUID()}-${safeName}${ext}`;
         if (!validateKey(key)) {
             return NextResponse.json({ error: 'Generated object key failed validation.' }, { status: 500 });
         }

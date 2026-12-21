@@ -31,7 +31,7 @@ export async function getEvents(): Promise<Event[]> {
 export function subscribeToEvents(callback: (events: Event[]) => void, onError?: (error: unknown) => void) {
     const q = query(collection(db, "events"));
     return onSnapshot(q, (snapshot) => {
-        const events = snapshot.docs.map((doc) => ({ id: doc.id, ...fromFirestore(doc.data() as Record<string, unknown>) } as Event));
+        const events = snapshot.docs.map((doc) => ({ ...fromFirestore(doc.data() as Record<string, unknown>), id: doc.id } as Event));
         callback(events.filter(e => isPublished(e)));
     }, onError);
 }

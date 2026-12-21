@@ -166,48 +166,46 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
             || (a.status === "past" ? time(b.date) - time(a.date) : time(a.date) - time(b.date)));
     }, [events, filter, q, sort, typeFilter]);
 
-    // Initial check when selecting an event
-
-
     const selectedEventId = selectedEvent?.id;
-    const checkStatus = useCallback(async () => {
-        if (!selectedEventId || !user) return;
-        setCheckingStatus(true);
-        try {
-            const reg = await checkRegistrationStatus(selectedEventId, user.uid);
-            setRegistration(reg);
-        } catch (e) {
-            console.error(e);
-        } finally {
-            setCheckingStatus(false);
-        }
-    }, [selectedEventId, user]);
-
-    // Keep the open event in sync with live updates (e.g. feedback being opened)
-    useEffect(() => {
-        setSelectedEvent((current) => {
-            if (!current) return current;
-            const updated = events.find(e => e.id === current.id);
-            if (!updated) return null;
-            return updated && JSON.stringify(updated) !== JSON.stringify(current) ? updated : current;
-        });
-    }, [events]);
-
-    // Initial check when selecting an event
-    useEffect(() => {
-        if (selectedEvent && user) {
-            checkStatus();
-        } else {
-            setRegistration(null);
-        }
-    }, [selectedEvent, user, checkStatus]);
-
     const [showTeamModal, setShowTeamModal] = useState(false);
     const [currentUserProfile, setCurrentUserProfile] = useState<any>(null);
+    const [statusFailed, setStatusFailed] = useState(false);
+    const [refresh, setRefresh] = useState(0);
+    const checkStatus = useCallback(() => setRefresh(n => n + 1), []);
+    const uid = user?.uid;
+
+    // Keep the live event, but never carry actions or team data into another dialog.
+    useEffect(() => {
+        setSelectedEvent(current => current ? events.find(e => e.id === current.id) ?? null : null);
+    }, [events]);
+    useEffect(() => {
+        setRegistration(null);
+        setRegistrationError("");
+        setConfirmUnregister(false);
+        setShowTeamModal(false);
+        setCurrentUserProfile(null);
+        setShowCheckIn(false);
+        setShowFeedback(false);
+    }, [selectedEventId, uid]);
+    useEffect(() => {
+        let active = true;
+        setStatusFailed(false);
+        setCheckingStatus(Boolean(selectedEventId && uid));
+        if (selectedEventId && uid) {
+            checkRegistrationStatus(selectedEventId, uid).then(reg => {
+                if (active) setRegistration(reg);
+            }).catch(() => {
+                if (active) setStatusFailed(true);
+            }).finally(() => {
+                if (active) setCheckingStatus(false);
+            });
+        }
+        return () => { active = false; };
+    }, [selectedEventId, uid, refresh]);
 
     const handleRegisterClick = async () => {
         if (!user) {
-            router.push(`/auth/login?redirect=/events`);
+            router.push(`/auth/login?redirect=/events&event=${encodeURIComponent(selectedEventId ?? "")}`);
             return;
         }
 
@@ -218,8 +216,8 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
         try {
             const userProfile = await getUserProfile(user.uid);
             if (!userProfile || !userProfile.class) {
-                setRegistrationError("Please complete your profile first.");
-                setTimeout(() => router.push("/profile?onboarding=true"), 2000);
+                toast.info("Complete your profile before registering.");
+                router.push("/profile?onboarding=true");
                 setRegistering(false);
                 return;
             }
@@ -297,6 +295,13 @@ export default function EventsClient({ events: initialEvents }: { events: Event[
                 </button>
             );
         }
+
+        if (statusFailed) return (
+            <div role="alert" className="text-center text-sm text-slate-200">
+                <p>Could not confirm your registration.</p>
+                <button type="button" onClick={checkStatus} className="btn btn-secondary mt-3">Try again</button>
+            </div>
+        );
 
         // Helper to determine if current user attended
         const isAttended = user && registration && (

@@ -100,12 +100,18 @@ export async function deleteUserData(uid: string) {
 export function subscribeToTotalUsers(callback: (count: number) => void) {
     // Use getCountFromServer to avoid downloading all user documents.
     // Poll every 30 seconds instead of real-time snapshot for a count display.
+    let stopped = false;
+    let pending = false;
     const fetchCount = async () => {
+        if (stopped || pending) return;
+        pending = true;
         try {
             const countSnap = await getCountFromServer(collection(db, "users"));
-            callback(countSnap.data().count);
+            if (!stopped) callback(countSnap.data().count);
         } catch {
-            console.warn("Student count unavailable");
+            if (!stopped) console.warn("Student count unavailable");
+        } finally {
+            pending = false;
         }
     };
 
@@ -113,5 +119,5 @@ export function subscribeToTotalUsers(callback: (count: number) => void) {
     const interval = setInterval(fetchCount, 30000); // Poll every 30s
 
     // Return unsubscribe function (clears the interval)
-    return () => clearInterval(interval);
+    return () => { stopped = true; clearInterval(interval); };
 }

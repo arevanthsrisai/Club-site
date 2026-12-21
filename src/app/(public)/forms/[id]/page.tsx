@@ -27,6 +27,13 @@ export default function PublicFormPage() {
     const params = useParams<{ id: string }>();
     const formId = params?.id as string;
     const { user, loading } = useAuth();
+    // A route or identity change must discard the old answers, private questions
+    // and retry token, even if the next access request is denied.
+    if (loading) return <div role="status" className="pt-32 text-center">Loading form…</div>;
+    return <FormSession key={JSON.stringify([formId, user?.uid])} formId={formId} user={user} />;
+}
+
+function FormSession({formId, user}: {formId:string; user:ReturnType<typeof useAuth>["user"]}) {
     const submitting=useRef(false);
     const requestId=useRef("");
     const [mine,setMine]=useState<MyResponse[]>([]);
@@ -43,13 +50,13 @@ export default function PublicFormPage() {
     const [globalError, setGlobalError] = useState("");
 
     useEffect(() => {
-        if (!formId || loading) return;
+        if (!formId) return;
         let revision=0;
-        let loadedVersion=0;
+        let loadedVersion: number | null = null;
         const unsub = subscribeToForm(formId,async (data,gone)=>{
             const ticket=++revision;
             if (!data || gone) {setMissing(true);setPhase("unavailable");return;}
-            if (loadedVersion===data.version) {
+            if (loadedVersion===(data.version ?? 1)) {
                 setForm(prev=>prev ? {...prev,submissionCount:data.submissionCount} : prev);
                 return;
             }
@@ -57,7 +64,7 @@ export default function PublicFormPage() {
             try {
                 const loaded=(data.restricted || (data.allowEditing && user)) ? await formAccess(data) : {...data,responses:[]};
                 if (ticket!==revision) return;
-                loadedVersion=loaded.version;
+                loadedVersion=loaded.version ?? 1;
                 setMine(loaded.responses ?? []);
                 setForm(loaded);setAccessError("");setMissing(false);
                 setValues(Object.fromEntries(loaded.fields.filter(f=>f.defaultValue!=null).map(f=>[f.id,f.defaultValue!])));
@@ -65,9 +72,9 @@ export default function PublicFormPage() {
             } catch (error) {
                 if(ticket===revision){setAccessError(error instanceof Error ? error.message : "Cannot open form.");setPhase("unavailable");}
             }
-        },()=>{setMissing(true);setPhase("unavailable");});
+        },()=>{revision++;setMissing(true);setPhase("unavailable");});
         return ()=>{revision++;unsub();};
-    }, [formId, loading, user]);
+    }, [formId, user]);
     const availability = form ? computeAvailability(form,now) : "draft";
     const open = availability === "open";
     const questions=editing?.fields ?? form?.fields ?? [];

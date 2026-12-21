@@ -72,53 +72,36 @@ export function useAuth() {
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
+        let revision = 0;
         const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+            const ticket = ++revision;
+            const current = () => ticket === revision && auth.currentUser?.uid === currentUser?.uid;
+            setLoading(!!currentUser);
+            setProfile(null);
             setUser(currentUser);
-
-            if (currentUser) {
-                // 1. Try Admin Profile
-                const adminProfile = await getAdminProfile(currentUser.uid);
-
-                if (adminProfile) {
-                    // Check Admin Tenure (2 Years except CTO)
-                    const isExpired = await checkTenure(adminProfile);
-                    if (isExpired) {
-                        await signOut();
-                        setProfile(null);
-                        setUser(null);
-                        alert("Your admin tenure has ended (2 Years). Thank you for your service.");
-                    } else {
-                        setProfile(adminProfile);
-                    }
+            if (!currentUser) return;
+            try {
+                const profile = await getAdminProfile(currentUser.uid);
+                if (!current()) return;
+                if (profile) {
+                    const expired = await checkTenure(profile);
+                    if (!current()) return;
+                    if (!expired) { setProfile(profile); return; }
                 } else {
-                    // 2. Try Public User Profile
                     const { getUserProfile, checkUserTenure } = await import("./api");
-                    const userProfile = await getUserProfile(currentUser.uid);
-
-                    if (userProfile) {
-                        // Check Public Tenure (3 Years)
-                        const isExpired = await checkUserTenure(userProfile);
-                        if (isExpired) {
-                            await signOut();
-                            setProfile(null);
-                            setUser(null);
-                            alert("Your account membership period (3 Years) has ended.");
-                        } else {
-                            // `profile` only holds admin profiles; students keep it null.
-                            setProfile(null);
-                        }
-                    } else {
-                        setProfile(null);
-                    }
+                    const student = await getUserProfile(currentUser.uid);
+                    if (!student || !await checkUserTenure(student) || !current()) return;
                 }
-            } else {
-                setProfile(null);
+                await signOut();
+                alert(profile ? "Your admin tenure has ended (2 Years). Thank you for your service."
+                    : "Your account membership period (3 Years) has ended.");
+            } catch {
+                if (current()) console.warn("Account details unavailable.");
+            } finally {
+                if (current()) setLoading(false);
             }
-
-            setLoading(false);
         });
-
-        return () => unsubscribe();
+        return () => { revision++; unsubscribe(); };
     }, []);
 
     return { user, profile, loading };

@@ -59,7 +59,13 @@ export default function LoginPage() {
                 return;
             }
             rateLimit.resetAttempts();
-            router.push(user.emailVerified ? '/profile' : '/auth/verify-email');
+            // Only resume the known events flow, never a free-form redirect URL.
+            const query = new URLSearchParams(window.location.search);
+            const event = query.get("event") || "";
+            const destination = query.get("redirect") === "/events"
+                ? (/^[\w-]{1,500}$/.test(event) ? `/events?event=${event}` : "/events")
+                : "/profile";
+            router.replace(user.emailVerified ? destination : "/auth/verify-email");
         } catch (err: any) {
             if (err.code === 'auth/multi-factor-auth-required') {
                 const resolver = getMultiFactorResolver(auth, err);

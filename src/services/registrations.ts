@@ -45,16 +45,9 @@ export async function checkRegistrationStatus(eventId: string, userId: string): 
         where("participantIds", "array-contains", userId)
     );
 
-    try {
-        const querySnapshot = await getDocs(q);
-        if (!querySnapshot.empty) {
-            return querySnapshot.docs[0].data() as EventRegistration;
-        }
-    } catch (e) {
-        console.warn("Error checking member status:", e);
-    }
-
-    return null;
+    // An unavailable index or connection is not proof that no registration exists.
+    const result = await getDocs(q);
+    return result.empty ? null : result.docs[0].data() as EventRegistration;
 }
 
 export async function submitFeedback(feedback: Pick<Feedback, "eventId" | "overallRating" | "matrixRatings" | "opinion">) {

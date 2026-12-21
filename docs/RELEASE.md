@@ -6,7 +6,7 @@ A push to the personal fork is for review only. Its GitHub Actions workflow runs
 
 ## Validate without deploying
 
-1. Use the Node version in `.nvmrc`, `npm ci`, `npm audit --audit-level=high`, `npm run lint`, `npx tsc --noEmit`, `npm test`, `npm run test:rules`, and `npm run build`. Use Java 21+ for rules. Never import production credentials into CI or emulator tests.
+1. Use the Node version in `.nvmrc`, `npm ci`, `npm audit --audit-level=high`, `npm run lint`, `npx tsc --noEmit`, `npm test`, `npm run test:rules`, and `npm run build`. Use Temurin JDK 25 (Firebase Tools 16.0.1) for rules. Never import production credentials into CI or emulator tests.
 2. Use the disposable workspace procedure in [README](../README.md). Check student, scoped staff, revoked and CTO accounts, capacity races, exports, retries and event publication. Check the responsive account menu and the animated sky in normal and reduced motion. Keep private QA files out of Git and Docker.
 3. Build and scan the Docker image locally. `/api/health` checks only the process. The image includes a Cloud Run startup check; a missing or malformed private segment or origin must prevent readiness.
 
@@ -22,6 +22,13 @@ The repository’s `cloudbuild.yaml` **contains a deploy step**. Do not run it j
 | Runtime configuration | Verify `_EMAIL_USER`, `_CLUB_TIMEZONE`, `_B2_BUCKET_NAME`, `_B2_REGION` and `_B2_S3_ENDPOINT` before release. Preserve `ADMIN_REQUIRE_MFA` on the service; verify TOTP enrollment and recovery. `CRON_SECRET` is optional and requires a separate secret binding and scheduler. Do not run duplicate schedulers. |
 
 Generate a fresh random workspace segment privately (48 hex characters, no slash or newline). Never use a public build variable for it. A new version requires a coordinated traffic cutover. Keep the prior version for rollback. Never log the private destination, session cookies or bearer tokens.
+
+## Database and runtime checks
+
+- `firestore.indexes.json` declares the `registrations` index for event ID and participant membership. Reconcile this file with existing indexes in the intended database; do not remove unrelated indexes. Wait for the index to be ready and test member registration lookup there. Emulator tests do not prove cloud index availability.
+- Storage rules consult the **default** Firestore database. A named Firestore clone does not isolate Storage permissions. Use a separate test project and bucket. Never direct automated tests at the live project.
+- Cloud Build checks all six public Firebase inputs, rejects emulator project identifiers and uses a unique `$BUILD_ID` image tag so concurrent builds cannot select each other's image. Keep the pinned admin secret, HTTPS origin and database configured at runtime.
+- Run `java -version` and `javac -version` before `npm run test:rules`. Only emulator jobs require Temurin 25. Neither the Next.js runtime nor the final container needs a JDK.
 
 ## Cutover and rollback
 
