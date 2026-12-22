@@ -17,6 +17,19 @@ steps:
       - 'NEXT_PUBLIC_FIREBASE_APP_ID=$_NEXT_PUBLIC_FIREBASE_APP_ID'
     args: ['scripts/check-release.mjs', '$_NEXT_PUBLIC_SITE_URL', '$_ADMIN_ENTRY_VERSION', '$_NEXT_PUBLIC_FIRESTORE_DATABASE_ID', '$_FIRESTORE_DATABASE_ID', '$_RELEASE_APPROVED']
 
+  # Run unit tests, lint and typecheck before building or deploying
+  - name: 'node:26-alpine'
+    entrypoint: sh
+    env:
+      - 'NEXT_TELEMETRY_DISABLED=1'
+    args:
+      - '-c'
+      - |
+        npm ci --no-fund --no-audit
+        npm test
+        npm run lint
+        npx tsc --noEmit
+
   # Build the container image
   - name: gcr.io/cloud-builders/docker
     args:
@@ -55,11 +68,11 @@ steps:
     args:
       - 'run'
       - 'deploy'
-      - 'relu-website-service'
+      - 'relu-website-service-asia'
       - '--image'
       - 'gcr.io/$PROJECT_ID/relu-website:$BUILD_ID'
       - '--region'
-      - 'us-central1'
+      - 'asia-south1'
       - '--platform'
       - 'managed'
 
@@ -102,7 +115,7 @@ substitutions:
 
   # Cloud Run runtime environment variables
   # _RELEASE_APPROVED defaults to 'false' so unapproved builds fail at Step #0.
-  # Only an approval-required Cloud Build release trigger should set 'true'.
+  # Only the designated deploy-main production trigger should set 'true'.
   _RELEASE_APPROVED: 'false'
   _ADMIN_ENTRY_VERSION: '' # required pinned version of relu-admin-entry
   _FIRESTORE_DATABASE_ID: '(default)'

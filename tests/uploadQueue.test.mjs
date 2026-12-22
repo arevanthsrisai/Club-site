@@ -206,9 +206,10 @@ test('a completed item leaves the active queue after ~2s — while uploads run, 
     await runPromise;
     // Both eventually leave on their own schedule.
     assert.ok(await waitUntil(() => h.removed.includes('slow') && h.removed.includes('slowest')));
-    // Every removal fired AT LEAST the full delay after its own completion.
+    // Every removal fired AT LEAST the full delay after its own completion
+    // (allow 2ms for Node setTimeout / Date.now() millisecond tick rounding).
     for (const n of ['fast', 'slow', 'slowest']) {
-        assert.ok(h.removalGapMs[n] >= REMOVAL_DELAY_MS, `${n} left ${h.removalGapMs[n]}ms after ITS completion`);
+        assert.ok(h.removalGapMs[n] >= REMOVAL_DELAY_MS - 2, `${n} left ${h.removalGapMs[n]}ms after ITS completion`);
     }
 });
 

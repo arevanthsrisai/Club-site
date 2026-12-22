@@ -12,15 +12,15 @@ A push to the personal fork is for review only. Its GitHub Actions workflow runs
 
 ## Cloud Run configuration
 
-The repository’s `cloudbuild.yaml` **contains a deploy step**. Do not run it just to test the build. Use a protected, approval-required release trigger (`--require-approval` / `approvalConfig.approvalRequired: true`). `_RELEASE_APPROVED` defaults to `false`; only supply `true` on the protected release trigger. Inside Cloud Build, `scripts/check-release.mjs` verifies both `_RELEASE_APPROVED=true` and the Cloud Build API `Build` resource (`buildTriggerId` present, `approval.config.approvalRequired === true`, and `approval.state === 'APPROVED'`), so a substitution variable alone or an ad-hoc `gcloud builds submit` cannot authorize a release. Restrict `roles/cloudbuild.builds.approver`, `roles/cloudbuild.builds.editor`, and `roles/run.admin` to trusted operators, and ensure the Cloud Build service account retains `cloudbuild.builds.get` (included in `roles/cloudbuild.builds.builder` or `roles/cloudbuild.builds.viewer`).
+The repository’s `cloudbuild.yaml` **contains a deploy step** targeting `relu-website-service-asia` in `asia-south1`. Do not run it just to test the build. `_RELEASE_APPROVED` defaults to `false`; only the designated `deploy-main` trigger (`70a6a913-f360-4232-a5ba-ee2b476164bc` in `us-central1`, connected to `reluavv/Club-site` `main`) supplies `true`. Inside Cloud Build, `scripts/check-release.mjs` queries the Cloud Build API `Build` resource and verifies the designated project (`relu-480416`), trigger ID (`70a6a913-f360-4232-a5ba-ee2b476164bc`), repository (`reluavv/Club-site`), branch (`main`, non-PR), and least-privilege deployment service account (`cloud-build-deployer@relu-480416.iam.gserviceaccount.com`), so a substitution variable alone or an ad-hoc `gcloud builds submit` cannot authorize a release. Restrict `roles/cloudbuild.builds.editor`, `roles/run.admin`, and `roles/iam.serviceAccountUser` to trusted operators and the deployment service account.
 
 For ordinary commits and pull requests, use `.github/workflows/ci.yml` (or `cloudbuild.ci.yaml` if running CI in Cloud Build) — neither invokes `scripts/check-release.mjs` or deploys to Cloud Run.
 
-### Updating the `deploy-main` Cloud Build trigger
+### `deploy-main` Cloud Build trigger configuration
 
-1. Ensure `relu-admin-entry` exists in Secret Manager (48 hex characters, no trailing newline) and grant `roles/secretmanager.secretAccessor` to the Cloud Run runtime service account.
-2. Configure the `deploy-main` trigger in `us-central1` with `--require-approval` (`approvalConfig.approvalRequired: true`) and substitutions: `_RELEASE_APPROVED=true`, `_NEXT_PUBLIC_SITE_URL=https://...`, `_ADMIN_ENTRY_VERSION=<numeric>`, `_NEXT_PUBLIC_FIRESTORE_DATABASE_ID=(default)`, `_FIRESTORE_DATABASE_ID=(default)`, and all six `_NEXT_PUBLIC_FIREBASE_*` values.
-3. Approve pending builds explicitly via `gcloud builds approve <BUILD_ID> --region=us-central1` or the Cloud Build Console.
+1. Ensure `relu-admin-entry` exists in Secret Manager (48 hex characters, no trailing newline) and grant `roles/secretmanager.secretAccessor` to the Cloud Run runtime service account (`735268143198-compute@developer.gserviceaccount.com`).
+2. Configure the `deploy-main` trigger in `us-central1` (connected to `reluavv/Club-site` `^main$`) with `--no-require-approval`, `--service-account=projects/relu-480416/serviceAccounts/cloud-build-deployer@relu-480416.iam.gserviceaccount.com`, and substitutions: `_RELEASE_APPROVED=true`, `_NEXT_PUBLIC_SITE_URL=https://relu-website-service-asia-735268143198.asia-south1.run.app`, `_ADMIN_ENTRY_VERSION=<numeric>`, `_NEXT_PUBLIC_FIRESTORE_DATABASE_ID=(default)`, `_FIRESTORE_DATABASE_ID=(default)`, and all six `_NEXT_PUBLIC_FIREBASE_*` values.
+3. Merges to `reluavv/Club-site:main` automatically run `scripts/check-release.mjs`, unit tests, lint, typecheck, Docker build/push, and `gcloud run deploy relu-website-service-asia --region=asia-south1`.
 
 | Location | Required settings |
 | --- | --- |
