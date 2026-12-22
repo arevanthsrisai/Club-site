@@ -1,11 +1,12 @@
 "use client";
 
+import { useActionDialog } from "@/components/ui/ActionDialog";
+
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { manageEvent } from '@/services/events';
-import Link from "@/components/admin/Workspace";
+import Link, { useAccess } from "@/components/admin/Workspace";
 import { useParams } from "next/navigation";
 import { useToast } from "@/components/ui/Toast";
-import { useAuth } from "@/lib/auth";
 import { getEvent, getEventRegistrations, Event, EventRegistration } from "@/lib/api";
 import { callRegistrationsApi, removeEventRegistration } from "@/services/registrations";
 import { exportEventWorkflow, EXPORT_FORMATS, type ExportFormatId } from "@/services/eventWorkflows";
@@ -15,14 +16,19 @@ import {
 } from "lucide-react";
 
 export default function EventRegistrationsPage() {
+    const ask = useActionDialog();
+    const { isCTO, permissions } = useAccess();
+    const canManage = isCTO || permissions.includes("events.manage");
+    const canExport = canManage || permissions.includes("events.export");
     const params = useParams<{ id: string }>();
     const [event, setEvent] = useState<Event | null>(null);
     const [registrations, setRegistrations] = useState<EventRegistration[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
     const [searchTerm, setSearchTerm] = useState("");
     const [removing, setRemoving] = useState<Set<string>>(new Set());
     const toast = useToast();
-    const { profile } = useAuth();
+    const canReview = canManage || permissions.includes("events.approve");
 
     // Export modal state
     const [exportModal, setExportModal] = useState<{
@@ -53,7 +59,7 @@ export default function EventRegistrationsPage() {
     }, [exportModal, event, toast, searchTerm]);
 
     const handleRemoveRegistration = async (registrationId: string, targetUserId: string) => {
-        if (!confirm('Remove this registration and associated invitations?')) return;
+        if (!canManage || await ask({ title: "Remove registration", description: 'Remove this registration and associated invitations?', action: "Remove registration", destructive: true }) === null) return;
         setRemoving(prev => new Set([...prev, registrationId]));
         try {
             await removeEventRegistration(params.id!, targetUserId);
@@ -74,7 +80,7 @@ export default function EventRegistrationsPage() {
         async function fetchData() {
             if (params.id) {
                 const [eventData, regsData] = await Promise.all([
-                    manageEvent('list').then(d => d.events.find(e => e.id === params.id) || null).catch(() => null),
+                    manageEvent('list').then(d => d.events.find(e => e.id === params.id) || null),
                     getEventRegistrations(params.id)
                 ]);
                 setEvent(eventData);
@@ -82,7 +88,7 @@ export default function EventRegistrationsPage() {
             }
             setLoading(false);
         }
-        fetchData();
+        fetchData().catch(() => { setLoadError(true); setLoading(false); });
     }, [params.id]);
 
     const isTeamEvent = (event?.maxTeamSize || 1) > 1;
@@ -109,7 +115,7 @@ export default function EventRegistrationsPage() {
     });
 
     const review = async (reg:EventRegistration,decision:'approve'|'waitlist') => {
-        if (!confirm(`${decision === 'approve' ? 'Approve' : 'Waitlist'} ${reg.teamName || reg.userDetails.name}?`)) return;
+        if (!canReview || await ask({ title: "Change registration decision", description: `${decision === 'approve' ? 'Approve' : 'Waitlist'} ${reg.teamName || reg.userDetails.name}?`, action: "Confirm decision" }) === null) return;
         try {
             await callRegistrationsApi('reviewRegistration',{eventId:params.id,registrationId:reg.id,decision});
             setRegistrations(await getEventRegistrations(params.id));
@@ -125,6 +131,7 @@ export default function EventRegistrationsPage() {
         );
     }
 
+    if (loadError) return <p role="alert" className="mt-10 text-center text-red-300">Could not load event data. Check your access and connection, then reload.</p>;
     if (!event) {
         return <div className="text-center text-red-500 mt-10">Event not found</div>;
     }
@@ -150,6 +157,8 @@ export default function EventRegistrationsPage() {
 
                 <div className="flex gap-3">
                     <button
+                        disabled={!canExport}
+                        title={!canExport ? "Requires event export permission" : undefined}
                         onClick={() => setExportModal({ format: "csv", busy: false })}
                         className="bg-green-600 hover:bg-green-500 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors text-sm font-bold"
                     >
@@ -194,8 +203,8 @@ export default function EventRegistrationsPage() {
 
             <div className="flex flex-wrap items-center justify-between gap-3 mb-5 text-sm">
                 <p>{registrations.filter(r => r.approvalStatus === 'pending' && r.status === 'registered').length} awaiting approval</p>
-                <button className="p-3 rounded-lg bg-blue-600" onClick={async () => {
-                    const message = prompt('Update shown to participants when they open this event (replaces previous update)');
+                <button disabled={!canManage} className="p-3 rounded-lg bg-blue-600 disabled:opacity-50" onClick={async () => {
+                    const message = await ask({ title: "Post participant update", description: "Participants see this when they open the event. It replaces the previous update.", action: "Post update", field: { label: "Update", multiline: true, maxLength: 1000 } });
                     if (!message?.trim()) return;
                     try { const result = await manageEvent('notify',event.id,undefined,message); toast.success(`Posted to ${result.notified} registrations.`); }
                     catch (err) { toast.error(err instanceof Error ? err.message : 'Update failed.'); }
@@ -280,7 +289,7 @@ export default function EventRegistrationsPage() {
                                             <td className="p-4 text-right align-top">
                                                 <button
                                                     onClick={() => handleRemoveRegistration(reg.id, reg.userId)}
-                                                    disabled={removing.has(reg.id)}
+                                                    disabled={!canManage || removing.has(reg.id)}
                                                     className="text-red-400 hover:text-red-300 hover:underline font-medium text-sm flex items-center gap-1 justify-end transition-colors"
                                                     aria-label={`Remove registration for ${reg.userDetails.name}`}
                                                 >
@@ -308,7 +317,7 @@ export default function EventRegistrationsPage() {
                                             <td className="p-4 text-right align-top">
                                                 <button
                                                     onClick={() => handleRemoveRegistration(reg.id, reg.userId)}
-                                                    disabled={removing.has(reg.id)}
+                                                    disabled={!canManage || removing.has(reg.id)}
                                                     className="text-red-400 hover:text-red-300 hover:underline font-medium text-sm flex items-center gap-1 justify-end transition-colors"
                                                     aria-label={`Remove registration for ${reg.userDetails.name}`}
                                                 >
@@ -321,8 +330,8 @@ export default function EventRegistrationsPage() {
                                     <td className="p-4 text-right text-gray-500 font-mono text-xs align-top">
                                         <p className="mb-2 capitalize">{reg.status} · {reg.approvalStatus || 'approved'}</p>
                                         <div className="flex gap-2 justify-end mb-2">
-                                            {(reg.status === 'waitlisted' || reg.approvalStatus === 'pending') && <button className="text-green-300 p-2" onClick={() => review(reg,'approve')}>Approve</button>}
-                                            {!['attended','waitlisted'].includes(reg.status) && <button className="text-amber-300 p-2" onClick={() => review(reg,'waitlist')}>Waitlist</button>}
+                                            {canReview && (reg.status === 'waitlisted' || reg.approvalStatus === 'pending') && <button className="text-green-300 p-2" onClick={() => review(reg,'approve')}>Approve</button>}
+                                            {canReview && !['attended','waitlisted'].includes(reg.status) && <button className="text-amber-300 p-2" onClick={() => review(reg,'waitlist')}>Waitlist</button>}
                                         </div>
                                         {reg.registeredAt?.seconds ? new Date(reg.registeredAt.seconds * 1000).toLocaleString() : 'N/A'}
                                     </td>

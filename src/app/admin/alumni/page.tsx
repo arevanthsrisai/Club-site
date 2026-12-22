@@ -1,5 +1,7 @@
 "use client";
 
+import { useActionDialog } from "@/components/ui/ActionDialog";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alumni } from "@/types";
 import { subscribeToAlumni, createAlumni, updateAlumni, deleteAlumni } from "@/lib/api";
@@ -27,6 +29,7 @@ const EMPTY_FORM = {
 };
 
 export default function AdminAlumniPage() {
+    const ask = useActionDialog();
     const [alumni, setAlumni] = useState<Alumni[]>([]);
     const [loading, setLoading] = useState(true);
     const [showForm, setShowForm] = useState(false);
@@ -151,7 +154,7 @@ export default function AdminAlumniPage() {
     };
 
     const handleDelete = async (id: string, name: string) => {
-        if (!confirm(`Are you sure you want to remove ${name} from alumni?`)) return;
+        if (await ask({ title: "Remove alumni profile", description: `Are you sure you want to remove ${name} from alumni?`, action: "Remove profile", destructive: true }) === null) return;
         try {
             await deleteAlumni(id);
             toast(`${name} removed from alumni.`, "success");

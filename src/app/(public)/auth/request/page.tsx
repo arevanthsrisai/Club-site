@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { onAuthStateChanged, sendEmailVerification, type User } from "firebase/auth";
 import { auth } from "@/lib/firebase";
-import { signUp, signOut } from "@/lib/auth";
+import { signUp, useSignOut } from "@/lib/auth";
 import { createPendingRegistration, getAdminProfile, type AdminProfile } from "@/lib/api";
 import { normalizeEmail } from "@/lib/normalizeEmail";
 import Link from "next/link";
@@ -14,6 +14,7 @@ import { PasswordStrengthIndicator } from "@/components/ui/PasswordStrengthIndic
 import { Clock, CheckCircle2, RefreshCw, LogOut, ShieldAlert } from "lucide-react";
 
 export default function AdminSignupPage() {
+    const signOut = useSignOut();
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [confirmPass, setConfirmPass] = useState("");
@@ -192,7 +193,7 @@ export default function AdminSignupPage() {
                         <button
                             type="button"
                             onClick={async () => {
-                                try { await signOut(); } finally { router.push("/auth/login"); }
+                                if (await signOut()) router.push("/auth/login");
                             }}
                             className="w-full py-2.5 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 font-medium rounded-lg transition-all flex items-center justify-center gap-2"
                         >

@@ -1,5 +1,7 @@
 "use client";
 
+import { useActionDialog } from "@/components/ui/ActionDialog";
+import { useToast } from "@/components/ui/Toast";
 import { useState, useEffect, useMemo } from "react";
 import { subscribeToMessages, deleteMessage, setMessageSolved, setMessageReminder } from "@/lib/api";
 import { ContactMessage } from "@/types";
@@ -10,6 +12,9 @@ import { convertToCSV } from "@/lib/csvUtils";
 type MessageFilter = "all" | "unsolved" | "solved" | "reminders";
 
 export default function MessagesPage() {
+    const ask = useActionDialog();
+    const toast = useToast();
+    const [loadError, setLoadError] = useState(false);
     const [messages, setMessages] = useState<ContactMessage[]>([]);
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState("");
@@ -18,8 +23,9 @@ export default function MessagesPage() {
     useEffect(() => {
         const unsubscribe = subscribeToMessages((msgs) => {
             setMessages(msgs);
+            setLoadError(false);
             setLoading(false);
-        });
+        }, () => { setLoadError(true); setLoading(false); });
         return () => unsubscribe();
     }, []);
 
@@ -55,39 +61,30 @@ export default function MessagesPage() {
         });
     }, [messages, search, filter]);
 
-    const handleDelete = async (id: string) => {
-        if (confirm("Are you sure you want to delete this message?")) {
-            await deleteMessage(id);
-        }
+    const run = async (operation: () => Promise<void>, action: string) => {
+        try { await operation(); }
+        catch { toast.error(`Could not ${action}. Check your connection and access, then try again.`); }
     };
 
-    const handleToggleSolved = async (msg: ContactMessage) => {
-        const next = msg.solved ? false : true;
-        await setMessageSolved(msg.id!, next);
+    const handleDelete = async (id: string) => {
+        if (await ask({ title: "Delete message", description: "Permanently remove this contact message?", action: "Delete message", destructive: true }) === null) return;
+        await run(() => deleteMessage(id), "delete the message");
     };
+
+    const handleToggleSolved = (msg: ContactMessage) => run(() => setMessageSolved(msg.id!, !msg.solved), "update the message");
 
     const handleSetReminder = async (msg: ContactMessage) => {
-        const alreadyPassed =
-            msg.reminderAt != null && msg.reminderAt.seconds * 1000 <= Date.now();
-        const nextSolved = msg.solved || alreadyPassed;
-
-        if (nextSolved) {
-            /* Clear the reminder */
-            await setMessageReminder(msg.id!, null);
+        if (msg.solved || (msg.reminderAt != null && msg.reminderAt.seconds * 1000 <= Date.now())) {
+            await run(() => setMessageReminder(msg.id!, null), "clear the reminder");
             return;
         }
-
-        const hours = prompt(
-            "Set reminder in hours (e.g. 24, 48):",
-            msg.reminderAt ? String(Math.round((msg.reminderAt.seconds * 1000 - Date.now()) / 3600000)) : "24"
-        );
+        const hours = await ask({ title: "Set follow-up reminder", description: "Enter a positive number of hours, such as 24 or 48.", action: "Set reminder", field: {
+            label: "Hours from now",
+            initial: msg.reminderAt ? String(Math.max(1, Math.round((msg.reminderAt.seconds * 1000 - Date.now()) / 3600000))) : "24",
+            validate: value => Number(value) > 0 && Number.isFinite(Number(value)) && Date.now() + Number(value) * 3600000 < 253402300800000,
+        } });
         if (hours === null) return;
-        const h = Number(hours);
-        if (!Number.isFinite(h) || h <= 0) {
-            alert("Please enter a positive number of hours.");
-            return;
-        }
-        await setMessageReminder(msg.id!, new Date(Date.now() + h * 3600000));
+        await run(() => setMessageReminder(msg.id!, new Date(Date.now() + Number(hours) * 3600000)), "set the reminder");
     };
 
     const handleExport = () => {
@@ -124,6 +121,7 @@ export default function MessagesPage() {
         { key: "reminders", label: "Due Reminders", count: reminderCount },
     ];
 
+    if (loadError) return <p role="alert" className="text-red-300">Could not load messages. Check your connection and access, then reload this page.</p>;
     if (loading) return <div className="text-white">Loading messages...</div>;
 
     return (
@@ -231,6 +229,7 @@ function MessageCard({
 }) {
     const now = Date.now();
     const reminderDue = msg.reminderAt != null && msg.reminderAt.seconds * 1000 <= now;
+    const reminderAction = reminderDue ? "Clear due reminder" : msg.solved && msg.reminderAt ? "Clear reminder" : msg.reminderAt ? "Edit reminder" : "Set follow-up reminder";
     const reminderText = msg.reminderAt
         ? new Date(msg.reminderAt.seconds * 1000).toLocaleString("en-GB", {
             month: "short",
@@ -324,6 +323,7 @@ function MessageCard({
                     {/* Reminder */}
                     <button
                         onClick={onSetReminder}
+                        disabled={msg.solved && !msg.reminderAt}
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                             reminderDue
                                 ? "bg-blue-500/15 text-blue-300 border border-blue-500/30 hover:bg-blue-500/25"
@@ -331,26 +331,14 @@ function MessageCard({
                                 ? "bg-blue-500/10 text-blue-200 border border-blue-500/20 hover:bg-blue-500/15"
                                 : "bg-white/5 text-gray-300 hover:bg-white/10 border border-white/10 hover:text-white"
                         }`}
-                        title={
-                            reminderDue
-                                ? "Clear due reminder"
-                                : msg.reminderAt
-                                ? "Clear reminder"
-                                : "Set follow-up reminder"
-                        }
-                        aria-label={
-                            reminderDue
-                                ? "Clear due reminder"
-                                : msg.reminderAt
-                                ? "Clear reminder"
-                                : "Set follow-up reminder"
-                        }
+                        title={reminderAction}
+                        aria-label={reminderAction}
                     >
                         {reminderDue || !msg.reminderAt ? <Bell size={13} /> : <BellOff size={13} />}
                         {reminderDue
                             ? "Due — Clear"
                             : msg.reminderAt
-                            ? `Reminder: ${reminderText} · Clear`
+                            ? `Reminder: ${reminderText} · ${msg.solved ? "Clear" : "Edit"}`
                             : "Set Reminder"}
                     </button>
                 </div>

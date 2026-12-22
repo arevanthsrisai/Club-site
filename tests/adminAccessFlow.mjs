@@ -11,7 +11,7 @@ import { connectFirestoreEmulator, doc, getDoc, getFirestore, serverTimestamp, s
 assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, '127.0.0.1:9197');
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:8197');
 assert.equal(process.env.FIRESTORE_DATABASE_ID, 'demo-db');
-const origin = 'http://127.0.0.1:3422';
+const origin = process.env.TEST_DEV ? 'http://127.0.0.1:3423' : 'http://127.0.0.1:3422';
 const projectId = 'demo-relu';
 const admin = initializeAdmin({projectId});
 const db = adminFirestore(admin, 'demo-db');

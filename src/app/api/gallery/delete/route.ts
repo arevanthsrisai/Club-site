@@ -49,24 +49,18 @@ export async function POST(request: Request) {
     }
 
     try {
-        const failures: string[] = [];
+        // Remove derivatives first; retain metadata on any failure so the caller can retry.
         for (const key of validKeys) {
-            try {
-                await deleteObjectPermanent(config, key);
-            } catch (err) {
-                // The primary delete failing is fatal to the request; extras
-                // are collected so the response reports partial cleanup.
-                if (key === primary) throw err;
-                failures.push(key.split("/").pop() ?? key);
-            }
+            if (key !== primary) await deleteObjectPermanent(config, key);
         }
+        await deleteObjectPermanent(config, primary);
         await logServerActivity(ctx.uid, ctx.name, "Deleted gallery media", {
             count: validKeys.size,
             withExtras: extras.length > 0,
         });
-        return NextResponse.json({ success: true, ...(failures.length ? { partialFailures: failures } : {}) });
+        return NextResponse.json({ success: true });
     } catch {
         console.error("Gallery delete failed.");
-        return NextResponse.json({ error: "Deletion from storage failed." }, { status: 500 });
+        return NextResponse.json({ error: "Not all gallery files could be removed. The item was kept so you can retry." }, { status: 500 });
     }
 }

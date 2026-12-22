@@ -1,6 +1,7 @@
 "use client";
 
 import { ToastProvider } from "@/components/ui/Toast";
+import { ActionDialogProvider } from "@/components/ui/ActionDialog";
 import NavigationProgress from "@/components/ui/NavigationProgress";
 
 /**
@@ -14,7 +15,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     return (
         <ToastProvider>
             <NavigationProgress />
-            {children}
+            <ActionDialogProvider>{children}</ActionDialogProvider>
         </ToastProvider>
     );
 }

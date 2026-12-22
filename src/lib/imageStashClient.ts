@@ -17,6 +17,8 @@ export interface ImageReference {
     label: string;
 }
 
+export class StashRecentSignInError extends Error {}
+
 export class AssetInUseError extends Error {
     references: ImageReference[];
     constructor(message: string, references: ImageReference[]) {
@@ -146,7 +148,8 @@ export async function deleteStashImage(assetId: string): Promise<{ storageDelete
         headers: { Authorization: `Bearer ${token}` },
     });
     const json = parseJson(await res.text());
-    if (res.status === 409) {
+    if (res.status === 401 && json.code === "RecentSignInRequired") throw new StashRecentSignInError();
+    if (res.status === 409 && json.code === "AssetInUse") {
         const references = Array.isArray(json.references)
             ? (json.references as ImageReference[])
             : [];

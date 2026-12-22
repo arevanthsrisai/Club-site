@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { sendEmailVerification } from "firebase/auth";
 import { useWorkspace } from "@/components/admin/Workspace";
-import { useAuth, signOut } from "@/lib/auth";
+import { useAuth, useSignOut } from "@/lib/auth";
 import { updateAdminProfileData } from "@/lib/api";
 import { getAuthHeaders } from "@/lib/authHeaders";
 import { EX_CORE_ROLE, DEFAULT_ROLE_ID } from "@/lib/roles";
@@ -36,6 +36,7 @@ function formatDob(date: string | null): string {
  */
 
 export default function OnboardingPage() {
+    const signOut = useSignOut();
     const { user, profile } = useAuth();
     const base = useWorkspace();
     const [loading, setLoading] = useState(false);
@@ -195,7 +196,7 @@ export default function OnboardingPage() {
                             <button
                                 type="button"
                                 onClick={async () => {
-                                    try { await signOut(); } finally { window.location.replace("/auth/login"); }
+                                    if (await signOut()) window.location.replace("/auth/login");
                                 }}
                                 className="px-4 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-sm font-medium flex items-center gap-2"
                             >

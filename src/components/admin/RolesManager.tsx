@@ -1,5 +1,7 @@
 "use client";
 
+import { useActionDialog } from "@/components/ui/ActionDialog";
+
 import { useCallback, useMemo, useState } from "react";
 import { saveRole, deleteRole } from "@/lib/api";
 import { ClubRole, CTO_ROLE, DEFAULT_ROLE_ID, EX_CORE_ROLE, roleIdFromLabel, reorderRoles } from "@/lib/roles";
@@ -31,6 +33,7 @@ const roleIcon = (role: ClubRole) => {
 };
 
 export default function RolesManager({ roles, holderCount, actorUid, actorName, canReorder = true }: RolesManagerProps) {
+    const ask = useActionDialog();
     const toast = useToast();
     const [drafts, setDrafts] = useState<Record<string, { label: string; description: string; limit: string }>>({});
     const [newRole, setNewRole] = useState({ name: "", description: "", limit: "1" });
@@ -91,8 +94,8 @@ export default function RolesManager({ roles, holderCount, actorUid, actorName, 
         setDrafts(({ [r.id]: _, ...rest }) => rest);
     };
 
-    const handleDelete = (r: ClubRole) => {
-        if (!confirm(`Delete the ${r.label} role? This cannot be undone.`)) return;
+    const handleDelete = async (r: ClubRole) => {
+        if (await ask({ title: "Delete role", description: `Delete the ${r.label} role? This cannot be undone.`, action: "Delete role", destructive: true }) === null) return;
         run(() => deleteRole(r.id, actorUid, actorName), "Role deleted");
     };
 

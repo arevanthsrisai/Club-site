@@ -1,5 +1,7 @@
 "use client";
 
+import { useActionDialog } from "@/components/ui/ActionDialog";
+
 import Modal from "@/components/ui/Modal";
 
 import { useState, useEffect, useCallback } from "react";
@@ -23,6 +25,7 @@ interface TeamRegistrationModalProps {
 }
 
 export default function TeamRegistrationModal({ event, userProfile, existingRegistration, onClose, onRegister, onStatusChange }: TeamRegistrationModalProps) {
+    const ask = useActionDialog();
     const minSize = event.minTeamSize || 1;
     const maxSize = event.maxTeamSize || 1;
 
@@ -54,7 +57,7 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
 
     // Handlers for Delete/Remove/Leave
     const handleDeleteTeam = async () => {
-        if (!confirm("Are you sure? This will disband the team and cancel all invitations. This action cannot be undone.")) return;
+        if (await ask({ title: "Disband team", description: "Are you sure? This will disband the team and cancel all invitations. This action cannot be undone.", action: "Disband team", destructive: true }) === null) return;
         setLoading(true);
         try {
             await deleteTeam(event.id);
@@ -68,7 +71,7 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
     };
 
     const handleRemoveMember = async (targetUserId: string) => {
-        if (!confirm("Remove this member from the team?")) return;
+        if (await ask({ title: "Remove team member", description: "Remove this member from the team?", action: "Remove member", destructive: true }) === null) return;
         try {
             await removeTeamMember(event.id, userProfile.uid, targetUserId);
             onStatusChange?.();
@@ -79,7 +82,7 @@ export default function TeamRegistrationModal({ event, userProfile, existingRegi
     };
 
     const handleLeaveTeam = async () => {
-        if (!confirm("Are you sure you want to leave this team?")) return;
+        if (await ask({ title: "Leave team", description: "Are you sure you want to leave this team?", action: "Leave team", destructive: true }) === null) return;
         setLoading(true);
         try {
             const leaderId = existingRegistration?.userId;

@@ -65,10 +65,10 @@ export async function POST(request: Request) {
         // Re-selecting the same image should reuse the asset, not create a twin.
         const existing = await db.collection("image_assets")
             .where("checksum", "==", upload.checksum)
-            .limit(1)
+            .limit(5)
             .get();
-        if (!existing.empty) {
-            const doc = existing.docs[0];
+        const doc = existing.docs.find(candidate => !candidate.get("deleting"));
+        if (doc) {
             const data = doc.data() as Record<string, unknown>;
             return NextResponse.json({
                 asset: {

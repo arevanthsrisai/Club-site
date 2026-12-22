@@ -1,4 +1,6 @@
 "use client";
+
+import { useActionDialog } from "@/components/ui/ActionDialog";
 import {useAccess} from "@/components/admin/Workspace";
 
 import Link from "@/components/admin/Workspace";
@@ -14,6 +16,7 @@ import { useToast } from "@/components/ui/Toast";
 const STATUS_FILTERS = ["all", "upcoming", "ongoing", "past"] as const;
 
 export default function EventsAdmin() {
+    const ask = useActionDialog();
     const {isCTO,permissions}=useAccess();
     const manage=isCTO || permissions.includes('events.manage');
     const [events, setEvents] = useState<Event[]>([]);
@@ -91,7 +94,7 @@ export default function EventsAdmin() {
     };
 
     const handleClone = async (event: Event) => {
-        if (!confirm(`Clone "${event.title}"?`)) return;
+        if (await ask({ title: "Clone event", description: `Clone "${event.title}"?`, action: "Clone event" }) === null) return;
 
         // Remove ID and append (Copy) to title. Lifecycle resets so the copy
         // goes through the normal draft → publish flow.

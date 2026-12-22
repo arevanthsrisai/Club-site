@@ -50,7 +50,7 @@ export default function ImagePicker({ onSelect, onClose, selectedUrl }: ImagePic
     }, [onClose]);
 
     const filtered = useMemo(
-        () => assets.filter(asset => matchesImageSearch(asset, search)),
+        () => assets.filter(asset => !asset.deleting && matchesImageSearch(asset, search)),
         [assets, search],
     );
 

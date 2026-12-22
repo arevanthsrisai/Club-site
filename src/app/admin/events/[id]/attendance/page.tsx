@@ -1,8 +1,10 @@
 "use client";
 
+import { useActionDialog } from "@/components/ui/ActionDialog";
+
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { manageEvent } from '@/services/events';
-import Link from "@/components/admin/Workspace";
+import Link, { useAccess } from "@/components/admin/Workspace";
 import { useParams } from "next/navigation";
 import { useToast } from "@/components/ui/Toast";
 import { callRegistrationsApi, getEventRegistrations } from '@/services/registrations';
@@ -22,6 +24,10 @@ import {
 import { workflowState } from "@/lib/workflow";
 
 export default function EventAttendancePage() {
+    const ask = useActionDialog();
+    const { isCTO, permissions } = useAccess();
+    const canManage = isCTO || permissions.includes("events.manage");
+    const canExport = canManage || permissions.includes("events.export");
     const params = useParams<{ id: string }>();
     const [event, setEvent] = useState<Event | null>(null);
     const [roster,setRoster] = useState<EventRegistration[]>([]);
@@ -29,6 +35,7 @@ export default function EventAttendancePage() {
     const [records, setRecords] = useState<AttendanceRecord[]>([]);
     const [sessions, setSessions] = useState<AttendanceSession[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
     const [searchTerm, setSearchTerm] = useState("");
     const [selectedSessionId, setSelectedSessionId] = useState("all");
     const toast = useToast();
@@ -43,7 +50,7 @@ export default function EventAttendancePage() {
         async function fetchData() {
             if (params.id) {
                 const [eventData, recsData, sessionsData, registrations] = await Promise.all([
-                    manageEvent('list').then(d => d.events.find(e => e.id === params.id) || null).catch(() => null),
+                    manageEvent('list').then(d => d.events.find(e => e.id === params.id) || null),
                     getEventAttendanceRecords(params.id),
                     getEventAttendanceSessions(params.id), getEventRegistrations(params.id),
                 ]);
@@ -54,7 +61,7 @@ export default function EventAttendancePage() {
             }
             setLoading(false);
         }
-        fetchData();
+        fetchData().catch(() => { setLoadError(true); setLoading(false); });
     }, [params.id]);
 
     const state = useMemo(() => workflowState(event as any, "attendance"), [event]);
@@ -76,7 +83,7 @@ export default function EventAttendancePage() {
     const activeSession = sessions.find(s => s.id === event?.attendanceSessionId);
 
     const correct = async (targetUserId:string,decision:'present'|'absent') => {
-        if (!activeSession || busy || !confirm(`Mark this student ${decision} for the active session? This action is logged.`)) return;
+        if (!activeSession || busy || await ask({ title: "Record attendance", description: `Mark this student ${decision} for the active session? This action is logged.`, action: "Record decision" }) === null) return;
         setBusy(true);
         try {
             await callRegistrationsApi('markAttendance',{eventId:params.id,targetUserId,sessionId:activeSession.id,decision});
@@ -107,6 +114,7 @@ export default function EventAttendancePage() {
         );
     }
 
+    if (loadError) return <p role="alert" className="mt-10 text-center text-red-300">Could not load event data. Check your access and connection, then reload.</p>;
     if (!event) {
         return <div className="text-center text-red-500 mt-10">Event not found</div>;
     }
@@ -132,6 +140,8 @@ export default function EventAttendancePage() {
 
                 <div className="flex gap-3">
                     <button
+                        disabled={!canExport}
+                        title={!canExport ? "Requires event export permission" : undefined}
                         onClick={() => setExportModal({ format: "csv", busy: false })}
                         className="bg-green-600 hover:bg-green-500 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors text-sm font-bold"
                     >

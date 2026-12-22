@@ -10,7 +10,8 @@ import {
     reauthenticateWithCredential,
     EmailAuthProvider
 } from "firebase/auth";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useToast } from "@/components/ui/Toast";
 import { normalizeEmail } from "./normalizeEmail";
 
 import { createAdminProfile, getAdminProfile, AdminProfile, checkTenure } from "./api";
@@ -52,21 +53,33 @@ export async function signUp(email: string, pass: string) {
     }
 }
 
-export async function signOut() {
+async function signOut() {
     try {
         const response = await fetch('/api/session', { method: 'DELETE', headers: { 'X-ReLU-Session': '1' } });
         if (!response.ok) throw new Error('Session revocation failed');
-    } catch (error) {
-        window.alert('Server logout could not be confirmed. Reconnect and sign out again.');
-        throw error;
     } finally {
         await firebaseSignOut(auth);
     }
 }
 
+export function useSignOut() {
+    const toast = useToast();
+    return useCallback(async () => {
+        try { await signOut(); return true; }
+        catch {
+            toast.error("Sign-out could not be confirmed. Reconnect and sign out again.");
+            return false;
+        }
+    }, [toast]);
+}
+
+const endingTenure = new WeakSet<User>();
+
 // --- Auth Hook ---
 
 export function useAuth() {
+    const endSession = useSignOut();
+    const toast = useToast();
     const [user, setUser] = useState<User | null>(null);
     const [profile, setProfile] = useState<AdminProfile | null>(null);
     const [loading, setLoading] = useState(true);
@@ -92,8 +105,9 @@ export function useAuth() {
                     const student = await getUserProfile(currentUser.uid);
                     if (!student || !await checkUserTenure(student) || !current()) return;
                 }
-                await signOut();
-                alert(profile ? "Your admin tenure has ended (2 Years). Thank you for your service."
+                if (endingTenure.has(currentUser)) return;
+                endingTenure.add(currentUser);
+                if (await endSession()) toast.warning(profile ? "Your admin tenure has ended (2 Years). Thank you for your service."
                     : "Your account membership period (3 Years) has ended.");
             } catch {
                 if (current()) console.warn("Account details unavailable.");
@@ -102,7 +116,7 @@ export function useAuth() {
             }
         });
         return () => { revision++; unsubscribe(); };
-    }, []);
+    }, [endSession, toast]);
 
     return { user, profile, loading };
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useState, useRef } from "react";
-import { useAuth, signOut } from "@/lib/auth";
+import { useAuth, useSignOut } from "@/lib/auth";
 import { getUserProfile, updateUserProfile, getOnboardingConfig, OnboardingConfig } from "@/lib/api";
 import { Timestamp } from "firebase/firestore";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -54,6 +54,7 @@ function formatDob(date: string | null): string {
 }
 
 function ProfileContent() {
+    const signOut = useSignOut();
     const { user, loading: authLoading } = useAuth();
     const router = useRouter();
     const searchParams = useSearchParams();
@@ -282,7 +283,7 @@ function ProfileContent() {
             <div className="profile-title flex flex-wrap justify-between items-center mb-8 gap-4">
                 <h1 className="text-3xl font-bold text-white">Your Profile</h1>
                 <button
-                    onClick={() => signOut().then(() => router.push("/"))}
+                    onClick={async () => { if (await signOut()) router.push("/"); }}
                     className="flex items-center gap-2 text-red-500 hover:text-red-400 font-bold transition-colors bg-white/5 hover:bg-red-500/10 px-4 py-2 rounded-lg border border-red-500/20"
                 >
                     <LogOut size={18} aria-hidden="true" /> Sign Out

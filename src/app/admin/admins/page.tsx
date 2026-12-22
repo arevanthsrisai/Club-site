@@ -1,5 +1,7 @@
 "use client";
 
+import { useActionDialog } from "@/components/ui/ActionDialog";
+
 import { useEffect, useState } from "react";
 import { getAllAdmins, deleteAdmin, AdminProfile, PendingRegistration, getPendingRegistrations, approveRegistration, rejectRegistration, subscribeToAllAdmins, subscribeToPendingRegistrations, logActivity, updateAdminRole, createAdminDirectly, replaceRoleHolder, subscribeToRoles, seedDefaultRoles, subscribeToExCoreMembers } from "@/lib/api";
 import { getAuthHeaders } from "@/lib/authHeaders";
@@ -15,6 +17,7 @@ import PageHeader from "@/components/ui/PageHeader";
 import { PasswordStrengthIndicator } from "@/components/ui/PasswordStrengthIndicator";
 
 export default function AdminUsersPage() {
+    const ask = useActionDialog();
     const { profile } = useAuth();
     const toast = useToast();
     const [admins, setAdmins] = useState<AdminProfile[]>([]);
@@ -172,7 +175,7 @@ export default function AdminUsersPage() {
     };
 
     const handleApprove = async (reg: PendingRegistration) => {
-        if (!confirm(`Approve ${reg.email}? They will be emailed a login link.`)) return;
+        if (await ask({ title: "Approve admin", description: `Approve ${reg.email}? They will be emailed a login link.`, action: "Approve" }) === null) return;
         try {
             await approveRegistration(reg.id, profile?.uid, profile?.displayName || "Admin");
             const sent = await sendNotification(
@@ -191,7 +194,7 @@ export default function AdminUsersPage() {
     };
 
     const handleReject = async (reg: PendingRegistration) => {
-        if (!confirm(`Reject ${reg.email}? They will be emailed about the decision.`)) return;
+        if (await ask({ title: "Reject request", description: `Reject ${reg.email}? They will be emailed about the decision.`, action: "Reject", destructive: true }) === null) return;
         try {
             await rejectRegistration(reg.id, profile?.uid, profile?.displayName || "Admin");
             const sent = await sendNotification(
@@ -207,7 +210,7 @@ export default function AdminUsersPage() {
     };
 
     const handleDeleteAdmin = async (uid: string) => {
-        if (!confirm("Revoke access for this admin? This action is irreversible.")) return;
+        if (await ask({ title: "Revoke admin access", description: "Revoke access for this admin? This action is irreversible.", action: "Revoke access", destructive: true }) === null) return;
 
         const targetAdmin = admins.find(a => a.uid === uid);
         const targetEmail = targetAdmin?.email || uid;
@@ -231,7 +234,7 @@ export default function AdminUsersPage() {
             setReplacing({ target, role, holders, replacedUid: holders[0].uid });
             return;
         }
-        if (!confirm(`Change ${nameOf(target)}'s role to ${role.label}?`)) return;
+        if (await ask({ title: "Change role", description: `Change ${nameOf(target)}'s role to ${role.label}?`, action: "Change role" }) === null) return;
         try {
             await updateAdminRole(target.uid, role.id, profile?.uid, profile?.displayName || "Admin");
             toast.success("Role updated successfully!");
@@ -260,11 +263,9 @@ export default function AdminUsersPage() {
     // server restores exCoreAt removal and the normal club role.
     const handleReturnToTeam = async (admin: AdminProfile) => {
         const memberDoc = exCoreMembers.find(m => m.linkedUserId === admin.uid);
-        const ok = confirm(
-            memberDoc
+        const ok = (await ask({ title: "Return to Active Team", description: memberDoc
                 ? `Return ${nameOf(admin)} to the Active Team?\n\nTheir Ex-Core profile will be removed and their account will get back its normal role and permissions.`
-                : `Return ${nameOf(admin)} to the Active Team? Their account will get back its normal role and permissions.`,
-        );
+                : `Return ${nameOf(admin)} to the Active Team? Their account will get back its normal role and permissions.`, action: "Return to Active Team" })) !== null;
         if (!ok) return;
         try {
             const headers = await getAuthHeaders();

@@ -3,7 +3,7 @@
 
 import { assertWritable } from "@/lib/preview";
 import { useState, useEffect, useRef } from "react";
-import { useAuth, signOut } from "@/lib/auth";
+import { useAuth, useSignOut } from "@/lib/auth";
 import { updateAdminProfileData, logActivity, deleteFileByUrl } from "@/lib/api";
 import { extractMediaKey } from "@/lib/storageValidation";
 import { uploadMedia } from "@/lib/mediaUpload";
@@ -33,6 +33,7 @@ function formatDob(date: string | null): string {
 }
 
 export default function AdminProfilePage() {
+    const signOut = useSignOut();
     const { user, profile } = useAuth();
     const router = useRouter();
 
@@ -262,8 +263,8 @@ export default function AdminProfilePage() {
     };
 
     const handleLogout = async () => {
-        await signOut();
-        router.push("/auth/login");
+        if (await signOut())
+            router.push("/auth/login");
     };
 
     return (

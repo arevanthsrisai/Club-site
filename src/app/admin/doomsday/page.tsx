@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Archive, ArchiveRestore, ArrowUpRight, Fingerprint, ListRestart, UserRoundCheck, ShieldCheck, Database } from 'lucide-react';
 import { getAuthHeaders } from '@/lib/authHeaders';
-import { signOut } from '@/lib/auth';
+import { useSignOut } from '@/lib/auth';
 import Link from '@/components/admin/Workspace';
 import CollectionManager from '@/components/admin/CollectionManager';
 
@@ -19,6 +19,7 @@ type Preview = {id:string; count:number; confirmation:string; expires:number; me
 const input = 'mt-2 w-full rounded-lg border border-white/25 bg-black/30 px-3 py-3 text-white';
 
 export default function DoomsdayPage() {
+    const signOut = useSignOut();
     const [selected,select] = useState(0);
     const [action,title,description] = tools[selected];
     const [email,setEmail] = useState('');
@@ -58,7 +59,7 @@ export default function DoomsdayPage() {
             if (!response.ok) { reset(); setError(data.error || 'Review the activity log before retrying.'); return; }
             if (!plan) { setRemaining(Math.max(0, Math.ceil((data.expires-Date.now())/1000))); setPlan(data); return; }
             reset(); setEmail(''); setNotice(`${title}: ${data.count} processed. Recorded in the activity log.`);
-            if (action === 'transfer') { await signOut(); window.location.replace('/auth/login'); }
+            if (action === 'transfer' && await signOut()) window.location.replace('/auth/login');
         } catch { reset(); setError('Connection lost. Check the activity log before starting another review.'); }
         finally { lock.current = false; setBusy(false); }
     }
