@@ -3,6 +3,7 @@ import { getAdminAuth } from '@/lib/firebaseAdmin';
 import { verifyAuthToken } from '@/lib/serverAuth';
 import { resolveAccount, logServerActivity } from '@/lib/serverAuthz';
 import { isRecent, workspacePath } from '@/lib/accessPolicy';
+import { isAllowedRequestOrigin } from '@/lib/origin';
 import { SESSION_COOKIE, SESSION_SECONDS, sessionAccount } from '@/lib/workspaceSession';
 import { checkRateLimit } from '@/lib/rateLimit';
 
@@ -13,9 +14,7 @@ const denied = () => new NextResponse('Not Found', { status: 404, headers });
 function sameOrigin(req: NextRequest) {
     const origin = req.headers.get('origin');
     if (!origin || req.headers.get('x-relu-session') !== '1') return false;
-    if (process.env.APP_ORIGIN) return origin === process.env.APP_ORIGIN;
-    return origin === `https://${req.headers.get('host')}` ||
-        (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) && origin === `http://${req.headers.get('host')}`);
+    return isAllowedRequestOrigin(origin, req.headers.get('host'), req.headers.get('x-forwarded-host'));
 }
 
 export async function POST(req: NextRequest) {

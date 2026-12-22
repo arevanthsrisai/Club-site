@@ -5,7 +5,7 @@ import { useAuth, signOut } from '@/lib/auth';
 // Only mount the client tools for the same account as the server session.
 export default function AdminGuard({ children, uid }: { children: React.ReactNode; uid: string }) {
     const { user, profile, loading } = useAuth();
-    if (loading) return <main role="status" className="p-8 text-white">Loading your workspace…</main>;
+    if (loading) return <main role="status" className="p-8 text-white">Loading admin dashboard…</main>;
     if (!user || user.uid !== uid || !profile) return (
         <main className="p-8 text-white">
             <p>Sign in again to continue.</p>

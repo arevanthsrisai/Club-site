@@ -2,14 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useWorkspace } from "@/components/admin/Workspace";
-import { useAuth } from "@/lib/auth";
+import { useAuth, signOut } from "@/lib/auth";
 import { updateAdminProfileData } from "@/lib/api";
 import { getAuthHeaders } from "@/lib/authHeaders";
 import { EX_CORE_ROLE, DEFAULT_ROLE_ID } from "@/lib/roles";
 import { parseDateString } from "@/lib/birthdays";
 import { uploadMedia } from "@/lib/mediaUpload";
 import { useToast } from "@/components/ui/Toast";
-import { CalendarDays } from "lucide-react";
+import { CalendarDays, Clock, LogOut, RefreshCw } from "lucide-react";
 
 /**
  * Roll number format for admins: AV.<2 letters>.U4<3 letters><5 digits>
@@ -157,9 +157,49 @@ export default function OnboardingPage() {
 
     return (
         <div className="min-h-screen bg-black text-white flex items-center justify-center p-4">
-            <div className="max-w-2xl w-full bg-white/5 border border-white/10 rounded-2xl p-8">
-                <h1 className="text-3xl font-bold mb-2">Welcome to the team</h1>
-                <p className="text-gray-400 mb-8">Please complete your profile to access the dashboard.</p>
+            <div className="max-w-2xl w-full bg-white/5 border border-white/10 rounded-2xl p-8 space-y-6">
+                {isPending ? (
+                    <div className="rounded-xl border border-yellow-500/30 bg-yellow-500/10 p-5 space-y-3">
+                        <div className="flex items-center gap-2 text-yellow-300 font-bold text-lg">
+                            <Clock size={20} /> Admin Access Request Pending
+                        </div>
+                        <p className="text-sm text-yellow-100/90">
+                            Signed in as <span className="font-mono text-white">{profile?.email || user?.email}</span>. Your request is awaiting approval from an authorized administrator (CTO). You do not have administrative privileges until your request is approved.
+                        </p>
+                        <div className="flex flex-wrap gap-3 pt-1">
+                            <button
+                                type="button"
+                                onClick={() => window.location.reload()}
+                                className="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-sm font-medium flex items-center gap-2"
+                            >
+                                <RefreshCw size={15} /> Refresh Status
+                            </button>
+                            <button
+                                type="button"
+                                onClick={async () => {
+                                    try { await signOut(); } finally { window.location.replace("/auth/login"); }
+                                }}
+                                className="px-4 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-sm font-medium flex items-center gap-2"
+                            >
+                                <LogOut size={15} /> Sign Out
+                            </button>
+                        </div>
+                    </div>
+                ) : (
+                    <div>
+                        <h1 className="text-3xl font-bold mb-2">Welcome to the team</h1>
+                        <p className="text-gray-400">Please complete your profile to access the dashboard.</p>
+                    </div>
+                )}
+
+                {isPending && (
+                    <div className="border-t border-white/10 pt-4">
+                        <h2 className="text-lg font-semibold text-gray-200">Former Ex-Core Member?</h2>
+                        <p className="text-xs text-gray-400 mt-1">
+                            If you are a former Ex-Core member setting up your Ex-Core profile (no admin privileges), you can complete Ex-Core setup below. Otherwise, wait for CTO approval.
+                        </p>
+                    </div>
+                )}
 
                 <form onSubmit={handleSubmit} className="space-y-6">
                     {/* Basic Info */}

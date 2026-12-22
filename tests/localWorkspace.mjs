@@ -14,7 +14,7 @@ const run = randomUUID().slice(0,8);
 const now=Timestamp.now();
 const testPassword=randomUUID()+'Aa!';
 async function member(name,role) {
-    const email=`${name}-${run}@example.org`;
+    const email=role ? `${name}-${run}@gmail.com` : `${name}-${run}@av.students.amrita.edu`;
     const {uid}=await getAuth(app).createUser({email,password:testPassword,emailVerified:true});
     const profile = {uid,email,createdAt:now,displayName:name};
     if(role) await db.doc(`admins/${uid}`).create({...profile,role,status:'active'});
