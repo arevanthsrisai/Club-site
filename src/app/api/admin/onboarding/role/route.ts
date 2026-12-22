@@ -3,8 +3,7 @@ import { getAdminContext, logServerActivity, unauthorized } from '@/lib/serverAu
 import { getAdminFirestore } from '@/lib/firebaseAdmin';
 import { EX_CORE_ROLE, DEFAULT_ROLE_ID } from '@/lib/roles';
 
-// Pending members can enter Ex-Core only. A second request must never turn
-// that self-service account into an approved Activator.
+// Only accounts already admitted to onboarding may choose a role.
 export async function POST(request: NextRequest) {
     const ctx = await getAdminContext(request);
     if (!ctx) return unauthorized();
@@ -16,9 +15,8 @@ export async function POST(request: NextRequest) {
         const previous = await db.runTransaction(async tx => {
             const data = (await tx.get(ref)).data();
             if (!data || data.exCoreAt || data.role !== ctx.role) return null;
-            const pending = data.role === 'pending' && [undefined, 'pending', 'onboarding'].includes(data.status);
             const setup = data.status === 'onboarding' && [DEFAULT_ROLE_ID, EX_CORE_ROLE.id].includes(data.role);
-            if (!pending && !setup) return null;
+            if (!setup) return null;
             if (target === DEFAULT_ROLE_ID && data.role !== DEFAULT_ROLE_ID) return null;
             tx.update(ref, {role: target, status: 'onboarding'});
             if (target === EX_CORE_ROLE.id) tx.delete(db.collection('pending_registrations').doc(ctx.uid));

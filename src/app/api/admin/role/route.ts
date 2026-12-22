@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminContext, unauthorized, forbidden } from '@/lib/serverAuthz';
-import { getAdminFirestore } from '@/lib/firebaseAdmin';
+import { getAdminAuth, getAdminFirestore } from '@/lib/firebaseAdmin';
+import { normalizeEmail } from '@/lib/normalizeEmail';
 import { accountScope } from '@/lib/accessPolicy';
 import { isValidPermissionId } from '@/lib/permissions';
 import { DEFAULT_ROLES } from '@/lib/roles';
@@ -56,9 +57,16 @@ export async function POST(request:Request) {
                 if (data.action === 'revoke') {
                     tx.delete(ref); tx.delete(pending);
                 } else if (data.action === 'approve' || data.action === 'reject') {
-                    if (target.get('role') !== 'pending' || !(await tx.get(pending)).exists) return false;
+                    // The token-bound pending profile is the source of truth;
+                    // a failed secondary registration write must not strand it.
+                    if (target.get('role') !== 'pending') return false;
                     if (data.action === 'reject') tx.delete(ref);
-                    else tx.update(ref,{role:'Activator',status:'onboarding',approvedAt:now});
+                    else {
+                        const applicant = await getAdminAuth().getUser(data.uid);
+                        const email = normalizeEmail(applicant.email);
+                        if (applicant.disabled || !applicant.emailVerified || !email || email !== normalizeEmail(target.get('email'))) return 'unverified';
+                        tx.update(ref,{role:'Activator',status:'onboarding',approvedAt:now});
+                    }
                     tx.delete(pending);
                 } else {
                     if (!data.role || ['CTO','ExCoreMember','pending'].includes(data.role) || accountScope(target.data()) !== 'admin') return false;
@@ -77,6 +85,7 @@ export async function POST(request:Request) {
             tx.create(audit,{actorUid:actor.uid,actorName:actor.name,timestamp:now,source:'server',action:`ACCESS_${data.action.toUpperCase()}`,details:data});
             return true;
         });
+        if (success === 'unverified') return Response.json({error:'The applicant must verify their request email before approval.'},{status:409});
         return success ? Response.json({success:true}) : Response.json({error:'Protected role, occupied seat or stale request. Refresh and try again.'},{status:409});
     } catch { return Response.json({error:'Could not update access.'},{status:503}); }
 }
