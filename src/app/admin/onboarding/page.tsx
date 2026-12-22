@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { sendEmailVerification } from "firebase/auth";
 import { useWorkspace } from "@/components/admin/Workspace";
 import { useAuth, signOut } from "@/lib/auth";
 import { updateAdminProfileData } from "@/lib/api";
@@ -55,14 +56,11 @@ export default function OnboardingPage() {
     const [imageFile, setImageFile] = useState<File | null>(null);
     const dobInputRef = useRef<HTMLInputElement>(null);
 
-    // Self-service roles: Activator (the default team role) and Ex-Core Member.
-    // A still-pending account can only onboard as Ex-Core; Activator access
-    // needs CTO approval, which is exactly what flips role away from "pending".
+    // Pending applicants can check status, not choose a role or complete setup.
     const isPending = profile?.role === "pending";
-    const canChooseRole = isPending
-        || profile?.role === DEFAULT_ROLE_ID
+    const canChooseRole = profile?.role === DEFAULT_ROLE_ID
         || profile?.role === EX_CORE_ROLE.id;
-    const DEFAULT_SELF_ROLE = isPending || profile?.role === EX_CORE_ROLE.id ? EX_CORE_ROLE.id : DEFAULT_ROLE_ID;
+    const DEFAULT_SELF_ROLE = profile?.role === EX_CORE_ROLE.id ? EX_CORE_ROLE.id : DEFAULT_ROLE_ID;
 
     // Seed the selector to the user's current role once the profile loads,
     // without clobbering a choice they already made.
@@ -105,7 +103,7 @@ export default function OnboardingPage() {
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!user) return;
+        if (!user || !profile || isPending) return;
 
         const dobError = formData.dob ? validateDob(formData.dob) : null;
         if (dobError) {
@@ -166,6 +164,26 @@ export default function OnboardingPage() {
                         <p className="text-sm text-yellow-100/90">
                             Signed in as <span className="font-mono text-white">{profile?.email || user?.email}</span>. Your request is awaiting approval from an authorized administrator (CTO). You do not have administrative privileges until your request is approved.
                         </p>
+                        {user && !user.emailVerified && (
+                            <div className="text-sm text-yellow-100/90">
+                                Verify your email before the CTO can approve your request.{' '}
+                                <button type="button" disabled={loading} className="underline" onClick={async () => {
+                                    setLoading(true);
+                                    try {
+                                        await user.reload();
+                                        if (user.emailVerified) window.location.reload();
+                                        else {
+                                            await sendEmailVerification(user);
+                                            toast.success('Verification email sent.');
+                                        }
+                                    } catch {
+                                        toast.error('Could not send verification email. Please try again later.');
+                                    } finally {
+                                        setLoading(false);
+                                    }
+                                }}>Resend verification email</button>
+                            </div>
+                        )}
                         <div className="flex flex-wrap gap-3 pt-1">
                             <button
                                 type="button"
@@ -192,16 +210,7 @@ export default function OnboardingPage() {
                     </div>
                 )}
 
-                {isPending && (
-                    <div className="border-t border-white/10 pt-4">
-                        <h2 className="text-lg font-semibold text-gray-200">Former Ex-Core Member?</h2>
-                        <p className="text-xs text-gray-400 mt-1">
-                            If you are a former Ex-Core member setting up your Ex-Core profile (no admin privileges), you can complete Ex-Core setup below. Otherwise, wait for CTO approval.
-                        </p>
-                    </div>
-                )}
-
-                <form onSubmit={handleSubmit} className="space-y-6">
+                {profile && !isPending && <form onSubmit={handleSubmit} className="space-y-6">
                     {/* Basic Info */}
                     <div className="grid grid-cols-1 gap-6">
                         <div>
@@ -338,7 +347,7 @@ export default function OnboardingPage() {
                         )}
                         <span className="relative z-10">{loading ? `Setting up details... ${Math.round(progress)}%` : "Complete Setup"}</span>
                     </button>
-                </form>
+                </form>}
             </div>
         </div>
     );
