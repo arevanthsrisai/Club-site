@@ -11,6 +11,48 @@ import { safeHttpUrl, safePhotoUrl } from '../src/lib/publicUrl.ts';
 
 const read = (path) => readFileSync(path, 'utf8');
 
+test('routine access uses the active session; destructive actions still require recent authentication', async t => {
+    const { registerHooks } = await import('node:module');
+    const mocks = {
+        './serverAuth': `export const verifyAuthToken = request => request.token`,
+        './firebaseAdmin': `export const account = { role: 'CTO', status: 'active' };
+            export const getAdminFirestore = () => ({ collection: () => ({ doc: () => ({
+                get: async () => ({ data: () => account })
+            }) }) });`,
+    };
+    const hooks = registerHooks({ resolve(specifier, context, next) {
+        if (Object.hasOwn(mocks, specifier)) {
+            return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(mocks[specifier]) };
+        }
+        if (context.parentURL?.endsWith('/serverAuthz.ts') && specifier.startsWith('./')) {
+            return next(specifier + '.ts', context);
+        }
+        return next(specifier, context);
+    }});
+    t.after(() => hooks.deregister());
+    const { getAdminContext, getAdminAuthorization } = await import('../src/lib/serverAuthz.ts');
+    const { account } = await import('./firebaseAdmin');
+    const now = Date.now() / 1000;
+    const token = { uid: 'staff', authTime: now - 3600, mfa: true };
+    for (const [method, path] of [['POST', 'admin/role'], ['DELETE', 'admin/delete-admin'],
+        ['PATCH', 'admin/students'], ['POST', 'admin/events/workflow'], ['DELETE', 'admin/nicknames'],
+        ['POST', 'send-email'], ['POST', 'birthday-send']]) {
+        const request = { method, url: `https://example.org/api/${path}`, token };
+        assert.equal((await getAdminContext(request))?.isCTO, true, path);
+    }
+    const request = { token };
+    assert.equal((await getAdminAuthorization(request, 'recent')).failure, 'recent-sign-in');
+    token.authTime = now;
+    assert.equal((await getAdminContext(request, 'recent'))?.isCTO, true);
+    token.authTime = now - 8 * 3600 - 1;
+    assert.equal(await getAdminContext(request), null);
+    assert.equal(await getAdminContext({}), null);
+    token.authTime = now;
+    account.status = 'inactive';
+    assert.equal(await getAdminContext(request), null);
+});
+
+
 const createAdmin = read('./src/app/api/admin/create-admin/route.ts');
 const deleteAdmin = read('./src/app/api/admin/delete-admin/route.ts');
 const deleteUser = read('./src/app/api/admin/delete-user/route.ts');

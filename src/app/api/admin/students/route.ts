@@ -222,7 +222,7 @@ async function patchHandler(request: Request): Promise<Response> {
 }
 
 export async function DELETE(request: Request) {
-    const ctx: ServerAuthContext | null = await getAdminContext(request);
+    const ctx: ServerAuthContext | null = await getAdminContext(request, 'recent');
     if (!ctx) return unauthorized();
     if (!hasPermission(ctx, "students.delete")) return forbidden("students.delete");
 

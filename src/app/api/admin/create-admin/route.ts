@@ -46,7 +46,7 @@ export async function POST(request: Request) {
         if (typeof password !== 'string' || password.length < 8) {
             return NextResponse.json({ error: 'Password must be at least 8 characters.' }, { status: 400 });
         }
-        if (['pending','CTO','ExCoreMember'].includes(role) || !role || typeof role !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(role)) {
+        if (['pending','CTO','ExCoreMember'].includes(role) || !role || typeof role !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(role)) {
             return NextResponse.json({ error: 'A valid role is required.' }, { status: 400 });
         }
 

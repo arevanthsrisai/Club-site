@@ -7,9 +7,9 @@ export type AccountScope = 'admin' | 'former' | 'onboarding' | null;
 export function accountScope(data?: Record<string, unknown>): AccountScope {
     if (!data || typeof data.role !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(data.role)) return null;
     if (data.role === 'pending' && (data.status == null || data.status === 'pending')) return 'onboarding';
-    if (data.status === 'onboarding' && !data.exCoreAt) return 'onboarding';
+    if (data.status === 'onboarding' && !('exCoreAt' in data)) return 'onboarding';
     if (data.status !== 'active' || data.role === 'pending') return null;
-    if (data.role === 'ExCoreMember' || data.exCoreAt) return 'former';
+    if (data.role === 'ExCoreMember' || 'exCoreAt' in data) return 'former';
     if (data.role === 'CTO') return 'admin';
     const start = (data.approvedAt ?? data.createdAt) as { toMillis?: () => number } | undefined;
     const since = start?.toMillis?.();
@@ -22,6 +22,8 @@ export function mayVisit(scope: AccountScope, path: string): boolean {
     if (scope === 'onboarding') return path === '/onboarding';
     return scope === 'admin';
 }
+
+export const SESSION_SECONDS = 8 * 3600;
 
 export function isRecent(authTime: number, seconds = 600) {
     const age = Date.now() / 1000 - authTime;

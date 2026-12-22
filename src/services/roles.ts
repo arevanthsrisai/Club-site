@@ -23,7 +23,7 @@ export async function changeAccess(command: Record<string,unknown>) {
     const headers = await getAuthHeaders();
     if (!headers) throw new Error('Sign in again.');
     const res = await fetch('/api/admin/role',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(command)});
-    if (res.status===401) throw new Error('Sign in again before making access changes.');
+    if (res.status === 401) throw new Error('Your session is no longer valid. Sign in again.');
     if (!res.ok) throw new Error((await res.json().catch(()=>null))?.error || 'Access change failed.');
 }
 export async function seedDefaultRoles() {

@@ -9,7 +9,7 @@ import { DEFAULT_ROLES } from '@/lib/roles';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/).refine(v => !['pending','__proto__','constructor','prototype'].includes(v));
 const role = z.object({id,label:z.string().trim().min(1).max(80),description:z.string().trim().max(500).optional(),
-    rank:z.number().int().min(0).max(9999),limit:z.number().int().positive().nullable(),permissions:z.array(z.string().refine(isValidPermissionId)).max(100).optional()}).strict();
+    rank:z.number().int().min(0).max(9999),limit:z.number().int().positive().nullable(),permissions:z.array(z.string().refine(id => id !== 'roles.manage' && isValidPermissionId(id))).max(100).optional()}).strict();
 const command = z.discriminatedUnion('action',[
     z.object({action:z.literal('seed')}), z.object({action:z.literal('save'),role}),
     z.object({action:z.literal('delete'),id}),

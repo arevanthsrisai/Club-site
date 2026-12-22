@@ -160,8 +160,7 @@ export default function RolesManager({ roles, holderCount, actorUid, actorName, 
     const currentPerms = useMemo(() => selectedRole ? new Set(resolveRolePermissions(selectedRole)) : new Set<string>(), [selectedRole]);
     const searched = permSearch.trim().toLowerCase();
     const isExCoreRole = selectedRole?.id === EX_CORE_ROLE.id;
-    // Ex-Core accounts must never gain permissions; the role is fixed in code.
-    const isProtectedRole = isExCoreRole;
+    const isProtectedRole = isExCoreRole || selectedRole?.id === CTO_ROLE.id;
 
     const togglePermission = (id: string) => {
         if (!selectedRole) return;
@@ -182,7 +181,7 @@ export default function RolesManager({ roles, holderCount, actorUid, actorName, 
     };
 
     const groupedPerms = useMemo(() => permissionsByGroup().map(group => {
-        const items = group.items.filter(p => !searched ||
+        const items = group.items.filter(p => p.id !== "roles.manage").filter(p => !searched ||
             p.id.toLowerCase().includes(searched) ||
             p.label.toLowerCase().includes(searched) ||
             p.description.toLowerCase().includes(searched));
@@ -190,6 +189,7 @@ export default function RolesManager({ roles, holderCount, actorUid, actorName, 
     }).filter(g => g.items.length > 0), [searched]);
 
     const totalPermCount = currentPerms.size;
+    const availableCount = PERMISSIONS.filter(p => selectedRole?.id === CTO_ROLE.id || p.id !== "roles.manage").length;
 
     return (
         <div className="mt-10" data-testid="club-roles-manager">
@@ -442,7 +442,7 @@ export default function RolesManager({ roles, holderCount, actorUid, actorName, 
                                     <p className="text-xs font-medium text-gray-400 uppercase tracking-wider">
                                         Permissions
                                         <span className="ml-2 normal-case text-gray-600 font-normal">
-                                            {`${totalPermCount} of ${PERMISSIONS.length} enabled`}
+                                            {`${totalPermCount} of ${availableCount} enabled`}
 
                                         </span>
                                     </p>
@@ -469,7 +469,9 @@ export default function RolesManager({ roles, holderCount, actorUid, actorName, 
                                     {isProtectedRole ? (
                                         <div className="flex items-center gap-2 text-sm text-gray-400 bg-white/[0.03] border border-white/8 rounded-lg p-3">
                                             <Shield size={14} className="text-purple-400" />
-                                            Ex-Core accounts hold no permissions. Restoring an account to the Active Team gives it back the default Activator role.
+                                            {isExCoreRole
+                                            ? "Ex-Core accounts hold no permissions. Restoring an account to the Active Team gives it back the default Activator role."
+                                            : "The CTO has all permissions. Only a CTO transfer changes who holds this access."}
                                         </div>
                                     ) : groupedPerms.length === 0 ? (
                                         <p className="text-xs text-gray-500 text-center py-6">No matching permissions.</p>

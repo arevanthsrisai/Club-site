@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { verifyAuthToken } from "@/lib/serverAuth";
+
 import { getAdminContext } from "@/lib/serverAuthz";
 import { getStorageConfig, STORAGE_ENV_KEYS } from "@/lib/objectStorage";
 
@@ -10,11 +10,9 @@ import { getStorageConfig, STORAGE_ENV_KEYS } from "@/lib/objectStorage";
  * variable names.
  */
 export async function GET(request: Request) {
-    const auth = await verifyAuthToken(request);
-    if (!auth) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
-
     const ctx = await getAdminContext(request);
-    if (!ctx?.isAdmin) return NextResponse.json({ error: "Admins only." }, { status: 403 });
+    if (!ctx) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
+    if (!ctx.isAdmin) return NextResponse.json({ error: "Admins only." }, { status: 403 });
 
     const config = getStorageConfig();
     return NextResponse.json({

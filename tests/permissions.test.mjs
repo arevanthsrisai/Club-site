@@ -69,7 +69,7 @@ test('legacy role without a permissions array requires explicit grants', () => {
 });
 
 test('stored permissions are filtered to known catalog ids', () => {
-    const perms = resolveRolePermissions({ id: 'Custom_Role', permissions: ['events.manage', 'bogus.unknown.id', 'gallery.manage'] });
+    const perms = resolveRolePermissions({ id: 'Custom_Role', permissions: ['events.manage', 'roles.manage', 'bogus.unknown.id', 'gallery.manage'] });
     assert.deepStrictEqual(perms.sort(), ['events.manage', 'gallery.manage']);
     assert.ok(!perms.includes('bogus.unknown.id'), 'unknown ids must never be honored');
 });
