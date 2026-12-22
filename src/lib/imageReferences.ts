@@ -1,5 +1,6 @@
 import { getAdminFirestore } from "@/lib/firebaseAdmin";
 import { assetReferenceCandidates } from "@/lib/imageStash";
+import { allowedOrigins } from "@/lib/origin";
 
 /**
  * Server-side reference lookup for a stash asset.
@@ -39,6 +40,31 @@ const REFERENCE_TARGETS: ReferenceTarget[] = [
 ];
 
 const MAX_REFERENCES_REPORTED = 12;
+
+/** Stable /api/images URLs follow the asset ID and do not pin obsolete bytes. */
+export async function hasRawImageReference(key: string, assetId: string, directUrls: string[] = []): Promise<boolean> {
+    const db = getAdminFirestore();
+    const relative = [`/api/gallery/media?key=${encodeURIComponent(key)}`, `/api/gallery/media?key=${key}`];
+    const candidates = Array.from(new Set([key, ...relative, ...directUrls,
+        ...[...allowedOrigins()].flatMap(origin => relative.map(url => origin + url))]));
+    const fields = [...REFERENCE_TARGETS,
+        { collection: "users", field: "photoURL" },
+        ...["team_core", "team_mentors"].map(collection => ({ collection, field: "photoURL" })),
+        ...["storageKey", "thumbnailKey", "originalKey"].map(field => ({ collection: "gallery", field })),
+        ...["key", "thumbnailKey", "originalKey", "sourceUrl"].map(field => ({ collection: "image_assets", field })),
+    ];
+    // A failed read must prevent deletion. Use bounded batches for Firestore's `in` limit.
+    for (let offset = 0; offset < candidates.length; offset += 30) {
+        const batch = candidates.slice(offset, offset + 30);
+        const matches = await Promise.all(fields.map(async ({ collection, field }) => {
+            const result = await db.collection(collection).where(field, "in", batch).limit(2).get();
+            return result.docs.some(doc => collection !== "image_assets" || doc.id !== assetId);
+        }));
+        if (matches.some(Boolean)) return true;
+    }
+    const variants = await db.collection("image_assets").where("variantKeys", "array-contains", key).limit(2).get();
+    return variants.docs.some(doc => doc.id !== assetId);
+}
 
 export async function findImageReferences(asset: { id: string; key?: string | null }): Promise<ImageReference[]> {
     const candidates = assetReferenceCandidates({ id: asset.id, key: asset.key ?? null });

@@ -110,7 +110,7 @@ export function validateGalleryKey(key: string): boolean {
 }
 
 /** Uploads the object unchanged and returns its public delivery URL. */
-export async function uploadObject(config: StorageConfig, key: string, body: Buffer, contentType: string): Promise<string> {
+export async function uploadObject(config: StorageConfig, key: string, body: Buffer, contentType: string, abortSignal?: AbortSignal): Promise<string> {
     if (!validateKeyImpl(key) || key.startsWith("/") || !extFor(contentType)) throw new Error("Invalid media upload.");
     if (body && body.length > MAX_GALLERY_UPLOAD_BYTES) throw new Error("Media upload exceeds the size limit.");
     if (!body || body.length === 0) {
@@ -123,7 +123,7 @@ export async function uploadObject(config: StorageConfig, key: string, body: Buf
         Body: body,
         ContentType: contentType,
         CacheControl: "public, max-age=31536000, immutable",
-    }));
+    }), { abortSignal });
     // Private-bucket delivery (B2): served through the same-origin media route,
     // which validates the key and streams the object with correct headers.
     return `/api/gallery/media?key=${encodeURIComponent(key)}`;
@@ -131,9 +131,7 @@ export async function uploadObject(config: StorageConfig, key: string, body: Buf
 
 
 
-export async function deleteObjectPermanent(config: StorageConfig, key: string, _force = false): Promise<void> {
-    if (!validateKeyImpl(key) && !validateLegacyRootKey(key)) throw new Error("Invalid deletion key.");
-    const client = getClient(config);
+async function listExactVersions(client: S3Client, config: StorageConfig, key: string) {
     const cursors = new Set<string>();
     // List all versions (including delete markers) for the exact key.
     let keyMarker: string | undefined;
@@ -161,9 +159,19 @@ export async function deleteObjectPermanent(config: StorageConfig, key: string, 
             cursors.add(cursor);
         }
     }
+    return toDelete;
+}
+
+export async function deleteObjectPermanent(config: StorageConfig, key: string, _force = false, verify = false): Promise<void> {
+    if (!validateKeyImpl(key) && !validateLegacyRootKey(key)) throw new Error("Invalid deletion key.");
+    const client = getClient(config);
+    const toDelete = await listExactVersions(client, config, key);
     // Delete each version only after listing completed without errors.
     for (const item of toDelete) {
         await client.send(new DeleteObjectCommand({ Bucket: config.bucketName, Key: item.Key, VersionId: item.VersionId }));
+    }
+    if (verify && (await listExactVersions(client, config, key)).length > 0) {
+        throw new Error("Object versions remain after deletion.");
     }
     // Deliberately NO final version-id-less DeleteObject here. On Backblaze B2
     // that call NEVER erases data: it creates a permanent "hide marker" that

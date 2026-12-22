@@ -29,6 +29,7 @@ import {
     deleteStashImage,
     importAlumniImages,
     replaceStashImage,
+    retryStashReplacementCleanup,
     uploadStashImage,
 } from "@/lib/imageStashClient";
 
@@ -90,6 +91,7 @@ export default function ImageStashPage() {
     const [preview, setPreview] = useState<StoredImage | null>(null);
     const [deletingId, setDeletingId] = useState<string | null>(null);
     const [replacingId, setReplacingId] = useState<string | null>(null);
+    const [cleanupId, setCleanupId] = useState<string | null>(null);
     const [replaceProgress, setReplaceProgress] = useState(0);
     const [blocked, setBlocked] = useState<BlockedDelete | null>(null);
     const [importing, setImporting] = useState(false);
@@ -215,7 +217,7 @@ export default function ImageStashPage() {
             error("Choose an image file to replace this asset.");
             return;
         }
-        const confirmed = (await ask({ title: "Replace shared image", description: `Replace "${asset.filename}" everywhere it is used? Its friendly URL stays the same, so every profile showing this image will show the new one.`, action: "Replace image", destructive: true })) !== null;
+        const confirmed = (await ask({ title: "Replace shared image", description: `Replace "${asset.filename}"? Its friendly URL will show the new image. Obsolete files will be removed unless another record still uses them.`, action: "Replace image", destructive: true })) !== null;
         if (!confirmed) return;
         setReplacingId(asset.id);
         setReplaceProgress(0);
@@ -227,6 +229,13 @@ export default function ImageStashPage() {
         } finally {
             setReplacingId(null);
         }
+    };
+
+    const handleCleanup = async (asset: StoredImage) => {
+        setCleanupId(asset.id);
+        try { success(await retryStashReplacementCleanup(asset.id)); }
+        catch (err) { error(err instanceof Error ? err.message : "Cleanup could not be confirmed."); }
+        finally { setCleanupId(null); }
     };
 
     const handleImport = async () => {
@@ -483,21 +492,25 @@ export default function ImageStashPage() {
                                 </div>
 
                                 <div className="flex items-center justify-between gap-2 mt-auto">
-                                    <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-400 hover:text-blue-400 cursor-pointer transition-colors">
+                                    {asset.replacement ? <button type="button" onClick={() => void handleCleanup(asset)}
+                                        disabled={cleanupId === asset.id || replacingId === asset.id}
+                                        className="text-xs font-semibold text-amber-300 disabled:opacity-50">
+                                        {cleanupId === asset.id ? "Cleaning up…" : "Retry cleanup"}
+                                    </button> : <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-400 hover:text-blue-400 cursor-pointer transition-colors">
                                         <RefreshCw size={13} aria-hidden="true" /> Replace
                                         <input
                                             type="file"
                                             accept="image/jpeg,image/png,image/gif,image/webp,image/avif"
                                             className="sr-only"
                                             aria-label={`Replace ${asset.filename}`}
-                                            disabled={asset.deleting || deletingId === asset.id}
+                                            disabled={asset.deleting || deletingId === asset.id || replacingId === asset.id}
                                             onChange={(event) => {
                                                 const file = event.target.files?.[0];
                                                 event.target.value = "";
                                                 if (file) void handleReplace(asset, file);
                                             }}
                                         />
-                                    </label>
+                                    </label>}
 
                                     <button
                                         onClick={() => void copyUrl(asset)}
@@ -509,7 +522,7 @@ export default function ImageStashPage() {
 
                                     <button
                                         onClick={() => void handleDelete(asset)}
-                                        disabled={deletingId === asset.id || replacingId === asset.id}
+                                        disabled={deletingId === asset.id || replacingId === asset.id || Boolean(asset.replacement)}
                                         aria-label={`Delete ${asset.filename}`}
                                         className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-400 hover:text-red-400 transition-colors disabled:opacity-50"
                                     >
