@@ -134,7 +134,7 @@ describe('stash browsing helpers', () => {
 describe('API route contracts (authorization cannot be stripped silently)', () => {
     const uploadRoute = readFileSync('./src/app/api/admin/images/route.ts', 'utf8');
     const deleteRoute = readFileSync('./src/app/api/admin/images/[id]/route.ts', 'utf8');
-    const replaceRoute = readFileSync('./src/app/api/admin/images/[id]/replace/route.ts', 'utf8');
+    const replaceRoute = readFileSync('./src/lib/imageReplacement.ts', 'utf8');
     const importRoute = readFileSync('./src/app/api/admin/images/import/route.ts', 'utf8');
     const deliveryRoute = readFileSync('./src/app/api/images/[id]/route.ts', 'utf8');
 
@@ -147,6 +147,7 @@ describe('API route contracts (authorization cannot be stripped silently)', () =
         assert.match(deleteRoute, /getAdminAuthorization\(request\)/);
         assert.match(deleteRoute, /if \(!auth\.context\) return authorizationError\(auth\.failure\)/);
         assert.match(deleteRoute, /if \(!canDeleteFromStash\(ctx\)\) return forbidden\("gallery\.manage"\)/);
+        assert.match(replaceRoute.split('export async function PATCH')[1], /getAdminContext[\s\S]*unauthorized\([\s\S]*canDeleteFromStash[\s\S]*forbidden\(/);
     });
 
     test('upload validates real image bytes and audited storage', () => {
