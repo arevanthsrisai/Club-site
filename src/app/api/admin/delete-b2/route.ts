@@ -41,7 +41,7 @@ function sanitizeKeyForLog(key: string): string {
  */
 export async function POST(request: Request) {
     // Check the specific namespace after validating the request key below.
-    const ctx = await getAdminContext(request);
+    const ctx = await getAdminContext(request, 'recent');
     if (!ctx) return unauthorized();
     const mediaPerms = ['gallery.manage', 'resources.manage'];
     if (!mediaPerms.some(p => hasPermission(ctx, p))) return forbidden('gallery.manage | resources.manage');

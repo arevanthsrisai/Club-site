@@ -13,7 +13,7 @@ import type { Query } from "firebase-admin/firestore";
  */
 export async function POST(request: NextRequest) {
     try {
-        const ctx = await getAdminContext(request);
+        const ctx = await getAdminContext(request, 'recent');
         if (!ctx) return unauthorized();
         if (!hasPermission(ctx, "events.manage") && !hasPermission(ctx, "forms.manage") && !hasPermission(ctx, "forms.delete")) return forbidden("forms.manage");
 

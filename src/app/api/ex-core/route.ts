@@ -309,7 +309,7 @@ async function restoreLinkedAdmin(db: ReturnType<typeof getAdminFirestore>, uid:
 }
 
 export async function DELETE(request: NextRequest) {
-    const ctx = await getAdminContext(request);
+    const ctx = await getAdminContext(request, 'recent');
     if (!ctx) return unauthorized();
     if (!hasPermission(ctx, "excore.manage")) {
         return NextResponse.json({ error: "Forbidden: requires the \"excore.manage\" permission" }, { status: 403 });

@@ -28,7 +28,7 @@ export async function POST(request: Request) {
         // 1. Verify the caller is an active CTO. Resolved through the shared
         // authorization layer so a stale/deactivated/Ex-Core `role: "CTO"`
         // document cannot keep creating accounts.
-        const ctx = await getAdminContext(request);
+        const ctx = await getAdminContext(request, 'recent');
         if (!ctx) return unauthorized();
         if (!ctx.isCTO) return forbidden('CTO');
 

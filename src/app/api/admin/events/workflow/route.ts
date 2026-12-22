@@ -1,5 +1,6 @@
+import { isRecent } from '@/lib/accessPolicy';
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminContext, hasPermission, unauthorized, forbidden, logServerActivity } from "@/lib/serverAuthz";
+import { getAdminAuthorization, hasPermission, authorizationError, forbidden, logServerActivity } from "@/lib/serverAuthz";
 import { getAdminFirestore } from "@/lib/firebaseAdmin";
 import { randomInt, randomUUID } from 'node:crypto';
 import { registrationPhase } from '@/lib/registrationCapacity';
@@ -33,8 +34,9 @@ const STATE_ERRORS = [
 
 export async function POST(request: NextRequest) {
     try {
-        const ctx = await getAdminContext(request);
-        if (!ctx) return unauthorized();
+        const auth = await getAdminAuthorization(request);
+        if (!auth.context) return authorizationError(auth.failure);
+        const ctx = auth.context;
         const body = await request.json().catch(() => null);
         const attendance = body?.workflow === 'attendance' && ['restart','stop'].includes(body.action) && hasPermission(ctx,'events.attendance');
         if (!hasPermission(ctx, "events.manage") && !attendance) return forbidden("events.manage");
@@ -69,6 +71,7 @@ export async function POST(request: NextRequest) {
         const now = Timestamp.now();
 
         if (action === "reset") {
+            if (!isRecent(auth.authTime)) return authorizationError('recent-sign-in');
             // RESET: Clear all data for the selected workflow
             await db.runTransaction(async (tx) => {
                 const event = (await tx.get(eventRef)).data();
