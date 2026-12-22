@@ -74,6 +74,7 @@ tsconfig.tsbuildinfo
 Dockerfile
 .dockerignore
 cloudbuild.yaml
+cloudbuild.ci.yaml
 
 # Nginx configs (VPS-only)
 deploy/

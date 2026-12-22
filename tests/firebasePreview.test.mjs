@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, spawn } from 'node:child_process';
+import http from 'node:http';
 import { previewAllows } from '../src/lib/preview.ts';
 
 test('live preview blocks edits and even GET-based jobs', async () => {
@@ -39,4 +40,75 @@ test('release requires a pinned secret version, HTTPS origin, and matching datab
     assert.equal(start(''),1);
     assert.equal(start('bad/segment'),1);
     assert.equal(start('a'.repeat(48)),0);
+});
+
+function runReleaseCheckAsync(args, env) {
+    return new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, ['scripts/check-release.mjs', ...args], { env });
+        let stderr = '';
+        child.stderr.on('data', chunk => { stderr += chunk; });
+        child.on('error', reject);
+        child.on('close', status => resolve({ status, stderr }));
+    });
+}
+
+test('Cloud Build release gate requires genuine trigger approval, not just _RELEASE_APPROVED=true', async () => {
+    let buildResponse = { status: 200, body: {} };
+    const server = http.createServer((req, res) => {
+        if (req.url === '/computeMetadata/v1/instance/service-accounts/default/token') {
+            assert.equal(req.headers['metadata-flavor'], 'Google');
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ access_token: 'test-token' }));
+            return;
+        }
+        if (req.url === '/v1/projects/relu-480416/locations/us-central1/builds/build-123') {
+            assert.equal(req.headers.authorization, 'Bearer test-token');
+            res.writeHead(buildResponse.status, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(buildResponse.body));
+            return;
+        }
+        res.writeHead(404);
+        res.end();
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    try {
+        const env = {
+            ...process.env,
+            NEXT_PUBLIC_FIREBASE_API_KEY: 'fixture',
+            NEXT_PUBLIC_FIREBASE_PROJECT_ID: 'relu-480416',
+            NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: 'relu-480416.firebaseapp.com',
+            NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: 'relu-480416.appspot.com',
+            NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: '123',
+            NEXT_PUBLIC_FIREBASE_APP_ID: 'test-app',
+            CLOUD_BUILD_ID: 'build-123',
+            CLOUD_BUILD_PROJECT: 'relu-480416',
+            CLOUD_BUILD_LOCATION: 'us-central1',
+            CLOUD_BUILD_TRIGGER: 'deploy-main',
+            RELU_TEST_CLOUD_BUILD_ORIGIN: `http://127.0.0.1:${port}`,
+        };
+        const args = ['https://club.example', '2', '(default)', '(default)', 'true'];
+
+        // Ad-hoc gcloud builds submit (no buildTriggerId) must be blocked even with _RELEASE_APPROVED=true.
+        buildResponse = { status: 200, body: { id: 'build-123', approval: { config: { approvalRequired: false }, state: 'STATE_UNSPECIFIED' } } };
+        assert.equal((await runReleaseCheckAsync(args, env)).status, 1);
+
+        // Trigger without manual approval requirement must be blocked.
+        buildResponse = { status: 200, body: { id: 'build-123', buildTriggerId: 'trig-1', approval: { config: { approvalRequired: false }, state: 'STATE_UNSPECIFIED' } } };
+        assert.equal((await runReleaseCheckAsync(args, env)).status, 1);
+
+        // Trigger with approvalRequired=true but still PENDING must be blocked.
+        buildResponse = { status: 200, body: { id: 'build-123', buildTriggerId: 'trig-1', approval: { config: { approvalRequired: true }, state: 'PENDING' } } };
+        assert.equal((await runReleaseCheckAsync(args, env)).status, 1);
+
+        // Cloud Build API permission failure must fail closed.
+        buildResponse = { status: 403, body: { error: { message: 'Permission denied' } } };
+        assert.equal((await runReleaseCheckAsync(args, env)).status, 1);
+
+        // Genuinely approved Cloud Build trigger succeeds.
+        buildResponse = { status: 200, body: { id: 'build-123', buildTriggerId: 'trig-1', approval: { config: { approvalRequired: true }, state: 'APPROVED' } } };
+        assert.equal((await runReleaseCheckAsync(args, env)).status, 0);
+    } finally {
+        await new Promise(resolve => server.close(resolve));
+    }
 });

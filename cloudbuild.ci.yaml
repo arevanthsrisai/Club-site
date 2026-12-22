@@ -1,0 +1,22 @@
+# CI-only Cloud Build validation (no image push, no Cloud Run deployment, no release gate).
+# Use this config for pull-request or ordinary commit checks in Cloud Build.
+steps:
+  - name: 'node:26-alpine'
+    entrypoint: sh
+    env:
+      - 'NEXT_PUBLIC_FIREBASE_PROJECT_ID=demo-relu'
+      - 'NEXT_PUBLIC_FIRESTORE_DATABASE_ID=demo-db'
+      - 'FIRESTORE_DATABASE_ID=demo-db'
+      - 'NEXT_TELEMETRY_DISABLED=1'
+    args:
+      - '-c'
+      - |
+        npm ci --no-fund --no-audit
+        npm audit --audit-level=high
+        npm test
+        npm run lint
+        npx tsc --noEmit
+        npm run build
+
+options:
+  logging: CLOUD_LOGGING_ONLY
