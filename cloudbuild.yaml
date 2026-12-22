@@ -5,6 +5,10 @@ steps:
   - name: 'node:26-alpine'
     entrypoint: node
     env:
+      - 'CLOUD_BUILD_ID=$BUILD_ID'
+      - 'CLOUD_BUILD_PROJECT=$PROJECT_ID'
+      - 'CLOUD_BUILD_LOCATION=$LOCATION'
+      - 'CLOUD_BUILD_TRIGGER=$TRIGGER_NAME'
       - 'NEXT_PUBLIC_FIREBASE_API_KEY=$_NEXT_PUBLIC_FIREBASE_API_KEY'
       - 'NEXT_PUBLIC_FIREBASE_PROJECT_ID=$_NEXT_PUBLIC_FIREBASE_PROJECT_ID'
       - 'NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=$_NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN'
@@ -12,6 +16,19 @@ steps:
       - 'NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=$_NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID'
       - 'NEXT_PUBLIC_FIREBASE_APP_ID=$_NEXT_PUBLIC_FIREBASE_APP_ID'
     args: ['scripts/check-release.mjs', '$_NEXT_PUBLIC_SITE_URL', '$_ADMIN_ENTRY_VERSION', '$_NEXT_PUBLIC_FIRESTORE_DATABASE_ID', '$_FIRESTORE_DATABASE_ID', '$_RELEASE_APPROVED']
+
+  # Run unit tests, lint and typecheck before building or deploying
+  - name: 'node:26-alpine'
+    entrypoint: sh
+    env:
+      - 'NEXT_TELEMETRY_DISABLED=1'
+    args:
+      - '-c'
+      - |
+        npm ci --no-fund --no-audit
+        npm test
+        npm run lint
+        npx tsc --noEmit
 
   # Build the container image
   - name: gcr.io/cloud-builders/docker
@@ -51,11 +68,11 @@ steps:
     args:
       - 'run'
       - 'deploy'
-      - 'relu-website-service'
+      - 'relu-website-service-asia'
       - '--image'
       - 'gcr.io/$PROJECT_ID/relu-website:$BUILD_ID'
       - '--region'
-      - 'us-central1'
+      - 'asia-south1'
       - '--platform'
       - 'managed'
 
@@ -83,14 +100,23 @@ images:
   - 'gcr.io/$PROJECT_ID/relu-website:$BUILD_ID'
 
 substitutions:
-  # Firebase values embedded into the browser bundle during the Docker build
+  # Firebase values embedded into the browser bundle during the Docker build.
+  # Empty defaults fail the release gate on purpose: an approval-required
+  # release trigger must supply real values together with _RELEASE_APPROVED=true.
   _NEXT_PUBLIC_SITE_URL: ''
+  _NEXT_PUBLIC_FIREBASE_API_KEY: ''
+  _NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ''
+  _NEXT_PUBLIC_FIREBASE_PROJECT_ID: ''
+  _NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: ''
+  _NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ''
+  _NEXT_PUBLIC_FIREBASE_APP_ID: ''
   _NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID: ''
   _NEXT_PUBLIC_FIRESTORE_DATABASE_ID: '(default)'
 
   # Cloud Run runtime environment variables
-  # Automatic deployment on push to main: _RELEASE_APPROVED defaults to 'false' to prevent accidental deployment.
-  _RELEASE_APPROVED: 'false' # auto-deploy disabled
+  # _RELEASE_APPROVED defaults to 'false' so unapproved builds fail at Step #0.
+  # Only the designated deploy-main production trigger should set 'true'.
+  _RELEASE_APPROVED: 'false'
   _ADMIN_ENTRY_VERSION: '' # required pinned version of relu-admin-entry
   _FIRESTORE_DATABASE_ID: '(default)'
   _CLUB_TIMEZONE: 'Asia/Kolkata'
