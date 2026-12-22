@@ -31,8 +31,9 @@ export const metadata: Metadata = {
         images: [
             {
                 url: APP_METADATA.OG_IMAGE,
-                width: 800,
-                height: 600,
+                width: 1200,
+                height: 630,
+                alt: "ReLU AI, ML and DSA Student Club banner",
             },
         ],
         locale: "en_US",
