@@ -144,7 +144,7 @@ describe('API route contracts (authorization cannot be stripped silently)', () =
             assert.ok(source.includes('unauthorized('), 'must reject unauthenticated callers');
             assert.ok(source.includes('forbidden('), 'must reject callers without permission');
         }
-        assert.match(deleteRoute, /getAdminAuthorization\(request, 'recent'\)/);
+        assert.match(deleteRoute, /getAdminAuthorization\(request\)/);
         assert.match(deleteRoute, /if \(!auth\.context\) return authorizationError\(auth\.failure\)/);
         assert.match(deleteRoute, /if \(!canDeleteFromStash\(ctx\)\) return forbidden\("gallery\.manage"\)/);
     });

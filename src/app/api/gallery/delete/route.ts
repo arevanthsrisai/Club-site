@@ -1,6 +1,6 @@
 import { galleryPhoto, mobileVideoKey } from "@/lib/mediaVariants";
 import { NextResponse } from "next/server";
-import { verifyAuthToken } from "@/lib/serverAuth";
+
 import { getAdminContext, hasPermission, logServerActivity } from "@/lib/serverAuthz";
 import { isGalleryObjectKey, validateLegacyRootKey } from "@/lib/storageValidation";
 import { getStorageConfig, deleteObjectPermanent } from "@/lib/objectStorage";
@@ -15,12 +15,9 @@ import { getStorageConfig, deleteObjectPermanent } from "@/lib/objectStorage";
  * up in the same operation instead of leaking as orphaned objects.
  */
 export async function POST(request: Request) {
-    const auth = await verifyAuthToken(request);
-    if (!auth) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
-
-    // Permission-checked admin authorization (fail closed).
     const ctx = await getAdminContext(request);
-    if (!ctx || !ctx.isAdmin) return NextResponse.json({ error: "Only approved admins can delete gallery media." }, { status: 403 });
+    if (!ctx) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
+    if (!ctx.isAdmin) return NextResponse.json({ error: "Only approved admins can delete gallery media." }, { status: 403 });
     if (!hasPermission(ctx, "gallery.manage")) {
         return NextResponse.json({ error: "Forbidden: requires the \"gallery.manage\" permission" }, { status: 403 });
     }

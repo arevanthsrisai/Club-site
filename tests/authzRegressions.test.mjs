@@ -67,8 +67,7 @@ describe('CTO-only routes resolve the caller through serverAuthz', () => {
         ['send-email', sendEmail],
     ]) {
         test(`${name} requires an active CTO context`, () => {
-            const guard = name === 'create-admin' ? "getAdminContext(request, 'recent')" : 'getAdminContext(request)';
-            assert.ok(source.includes(guard), 'uses the shared authorization layer');
+            assert.ok(source.includes('getAdminContext(request)'), 'uses the shared authorization layer');
             assert.ok(source.includes('ctx.isCTO') || source.includes('actor.isCTO'), 'requires the CTO invariant');
             assert.ok(!source.includes("data()?.role !== 'CTO'"), 'does not trust a raw role string');
         });

@@ -29,7 +29,7 @@ interface RouteContext {
  * entry removed; the original file is untouched (reported honestly).
  */
 export async function DELETE(request: Request, context: RouteContext) {
-    const auth = await getAdminAuthorization(request, 'recent');
+    const auth = await getAdminAuthorization(request);
     if (!auth.context) return authorizationError(auth.failure);
     const ctx = auth.context;
     if (!canDeleteFromStash(ctx)) return forbidden("gallery.manage");

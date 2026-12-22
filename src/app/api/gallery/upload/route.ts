@@ -2,7 +2,7 @@ import { mobileVideoKey } from "@/lib/mediaVariants";
 import { publishPhoto } from "@/lib/mediaImages";
 import { MediaUploadError, readMediaForm, sniffMediaUpload } from "@/lib/mediaUploadServer";
 import { NextResponse } from "next/server";
-import { verifyAuthToken } from "@/lib/serverAuth";
+
 import { getAdminContext, hasPermission, logServerActivity } from "@/lib/serverAuthz";
 import {
     MAX_GALLERY_UPLOAD_BYTES, deleteObjectPermanent, getStorageConfig, buildGalleryKey, uploadObject, losslesslyOptimize,
@@ -27,12 +27,9 @@ import { generateVideoThumbnail } from "@/lib/videoThumbnail";
  * transcode keeps the accepted source as the playable partial result.
  */
 export async function POST(request: Request) {
-    const auth = await verifyAuthToken(request);
-    if (!auth) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
-
-    // Server-side admin authorization (permission catalog, fail-closed).
     const ctx = await getAdminContext(request);
-    if (!ctx || !ctx.isAdmin) return NextResponse.json({ error: "Only approved admins can upload gallery media." }, { status: 403 });
+    if (!ctx) return NextResponse.json({ error: "Please sign in again." }, { status: 401 });
+    if (!ctx.isAdmin) return NextResponse.json({ error: "Only approved admins can upload gallery media." }, { status: 403 });
     if (!hasPermission(ctx, "gallery.manage")) return NextResponse.json({ error: "Forbidden: requires the \"gallery.manage\" permission" }, { status: 403 });
 
     const config = getStorageConfig();
