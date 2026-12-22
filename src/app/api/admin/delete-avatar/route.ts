@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
  */
 export async function POST(request: Request) {
     // Server-side authorization: verified approved admin, same bar as before.
-    const ctx = await getAdminContext(request, 'recent');
+    const ctx = await getAdminContext(request);
     if (!ctx) return unauthorized();
     if (!ctx.isAdmin) return forbidden('admin profile required');
 

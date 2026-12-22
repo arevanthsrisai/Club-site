@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import PageHeader from "@/components/ui/PageHeader";
 import Modal from "@/components/ui/Modal";
-import { useRouter } from "next/navigation";
+
 import { useToast } from "@/components/ui/Toast";
 import { StoredImage } from "@/types";
 import { subscribeToImageAssets } from "@/services/imageAssets";
@@ -24,7 +24,7 @@ import {
 } from "@/lib/imageStash";
 import {
     AssetInUseError,
-    StashRecentSignInError,
+
     ImageReference,
     deleteStashImage,
     importAlumniImages,
@@ -78,7 +78,7 @@ function formatDate(value: unknown): string {
 
 export default function ImageStashPage() {
     const ask = useActionDialog();
-    const router = useRouter();
+
     const [assets, setAssets] = useState<StoredImage[]>([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState("");
@@ -198,9 +198,7 @@ export default function ImageStashPage() {
             const result = await deleteStashImage(asset.id);
             success(result.message);
         } catch (err) {
-            if (err instanceof StashRecentSignInError) {
-                if (await ask({ title: "Sign in again", description: "Deleting images requires a recent sign-in. Once signed in, return to Image Stash and confirm the deletion again.", action: "Go to sign in" }) !== null) router.push("/auth/login");
-            } else if (err instanceof AssetInUseError) {
+            if (err instanceof AssetInUseError) {
                 setBlocked({ asset, references: err.references });
             } else {
                 error(err instanceof Error ? err.message : "Could not delete the image.");

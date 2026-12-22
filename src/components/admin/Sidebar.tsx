@@ -101,7 +101,7 @@ export default function Sidebar({ profile, email, onClose }: {
                         )}
 
                         {/* Manage Admins - CTO Only */}
-                        {profile.role === "CTO" && (
+                                                {isCTO && (
                             <>
                                 <div className="h-px bg-white/10 my-2" />
                                 <NavLink search={term} href="~/admins" icon={<Shield size={20} />} label="Manage Admins" />
@@ -109,7 +109,7 @@ export default function Sidebar({ profile, email, onClose }: {
                         )}
 
                         {/* Doomsday Link - CTO Only */}
-                        {profile.role === "CTO" && (
+                                                {isCTO && (
                             <>
                                 <div className="h-px bg-red-500/30 my-2" />
                                 <NavLink search={term} href="~/doomsday" icon={<Skull size={20} className="text-red-500" />} label="Doomsday" className="text-red-400 hover:bg-red-500/10 hover:text-red-500" />

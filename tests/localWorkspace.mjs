@@ -46,6 +46,37 @@ await expect(await fetch(origin+page+'/doomsday'),404);
 await expect(await call(limited,page+'/doomsday',null,'GET'),404);
 await expect(await call(cto,page+'/doomsday',null,'GET'),200);
 console.log('PASS session gating, legacy path, restricted member, CTO');
+// Exercise the same bearer token and workspace cookie through assignment, edits and revocation.
+for (const section of ['admins','students','team','events','forms','image-stash','gallery','messages','logs','alumni','ex-core','settings','resources','invitations','profile']) {
+    const response = await call(cto, `${page}/${section}`, null, 'GET');
+    assert.equal(response.status, 200, section);
+    await response.body?.cancel();
+}
+const accessPath = '/api/admin/role';
+const scoped = {id:`Scoped_${run}`,label:'Scoped staff',rank:20,limit:null,permissions:['students.view']};
+const students = '/api/admin/students';
+await expect(await call(limited, students, null, 'GET'),403);
+await expect(await call(cto,accessPath,{action:'save',role:{...scoped,permissions:['roles.manage']}}),400);
+await expect(await call(cto,accessPath,{action:'save',role:scoped}),200);
+await expect(await call(cto,accessPath,{action:'assign',uid:limited.uid,role:scoped.id}),200);
+await expect(await call(limited,students,null,'GET'),200);
+await expect(await call(limited,page+'/students',null,'GET'),200);
+await expect(await call(limited,'/api/admin/roles/save',{action:'seed'}),403);
+await expect(await call(cto,accessPath,{action:'save',role:{...scoped,permissions:['gallery.manage']}}),200);
+await expect(await call(limited,students,null,'GET'),403);
+await expect(await call(limited,page+'/students',null,'GET'),404);
+await expect(await call(limited,page+'/image-stash',null,'GET'),200);
+await expect(await call(cto,accessPath,{action:'assign',uid:limited.uid,role:'Activator'}),200);
+await expect(await call(limited,page+'/image-stash',null,'GET'),404);
+await expect(await call(cto,accessPath,{action:'delete',id:scoped.id}),200);
+const direct = {email:`created-${run}@gmail.com`,password:testPassword,role:'Activator'};
+await expect(await call(limited,'/api/admin/create-admin',direct),403);
+await expect(await call(cto,'/api/admin/create-admin',{...direct,role:'CTO'}),400);
+const createdAdmin = await (await expect(await call(cto,'/api/admin/create-admin',direct),200)).json();
+await expect(await call(cto,`/api/admin/delete-admin?uid=${createdAdmin.uid}`,null,'DELETE'),200);
+assert.equal((await db.doc(`admins/${createdAdmin.uid}`).get()).exists,false);
+console.log('PASS CTO modules, account creation, role assignment and live grants without another sign-in');
+
 const assetId = randomUUID();
 const asset = db.doc(`image_assets/${assetId}`);
 const stashPath = `/api/admin/images/${assetId}`;

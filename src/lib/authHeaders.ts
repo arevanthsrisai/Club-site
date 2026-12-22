@@ -19,6 +19,7 @@ export async function getAuthToken(): Promise<string | null> {
 
     try {
         const { auth } = await import('@/lib/firebase');
+        await auth.authStateReady();
         const user = auth.currentUser;
         if (!user) return null;
         return await user.getIdToken();

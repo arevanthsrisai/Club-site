@@ -23,8 +23,10 @@ export default async function AdminLayout({
     const account = await sessionAccount((await cookies()).get(SESSION_COOKIE)?.value);
     if (!account || !canOpen(account, page)) notFound();
     return (
-        <WorkspaceProvider base={base} account={{ scope: account.scope, permissions: account.permissions, isCTO: account.isCTO }}><AdminGuard uid={account.uid}>
-            <AdminShell>{children}</AdminShell>
-        </AdminGuard></WorkspaceProvider>
+        <WorkspaceProvider base={base} account={{ scope: account.scope, permissions: account.permissions, isCTO: account.isCTO }}>
+            <AdminGuard key={JSON.stringify([account.uid, account.role, account.scope, account.permissions])} uid={account.uid} role={account.role}>
+                <AdminShell>{children}</AdminShell>
+            </AdminGuard>
+        </WorkspaceProvider>
     );
 }

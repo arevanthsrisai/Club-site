@@ -84,8 +84,8 @@ export const PERMISSIONS: PermissionDef[] = [
     // Team, alumni and site settings
     {
         id: "team.manage",
-        label: "Approve and revoke team access",
-        description: "Approve admin requests, change member club roles and revoke admin access.",
+        label: "Manage team content",
+        description: "Manage team content and sync pending requests. Only the CTO can approve, assign or revoke access.",
         group: "Team, alumni and site settings",
     },
     {
@@ -145,7 +145,7 @@ export function resolveRolePermissions(role: { id: string; permissions?: unknown
     // Ex-Core accounts grant nothing, even if Firestore holds a stale copy.
     if (role.id === "ExCoreMember") return [];
     if (Array.isArray(role.permissions)) {
-        const known = role.permissions.filter(isValidPermissionId);
+        const known = role.permissions.filter(id => id !== "roles.manage" && isValidPermissionId(id));
         return [...new Set(known)];
     }
     return [];
