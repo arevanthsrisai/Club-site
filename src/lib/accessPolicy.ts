@@ -45,6 +45,7 @@ export function canOpen(account: {scope: AccountScope; isCTO: boolean; permissio
         if (path === '/events/lifecycle') return false;
         if (path.endsWith('/registrations')) return has('events.export','events.approve','events.attendance');
         if (path.endsWith('/attendance')) return has('events.attendance');
+        if (path.endsWith('/feedback')) return false;
         if (/^\/events\/[^/]+$/.test(path)) return has('events.edit');
     }
     if (['', 'profile', 'team'].includes(section)) return true;

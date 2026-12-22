@@ -32,6 +32,7 @@ const REFERENCE_TARGETS: ReferenceTarget[] = [
     { collection: "admins", field: "photoURL", labelField: "displayName" },
     { collection: "ex_core_members", field: "photoURL", labelField: "name" },
     { collection: "events", field: "image", labelField: "title" },
+    { collection: "event_drafts", field: "image", labelField: "title" },
     { collection: "resources", field: "url", labelField: "title" },
     { collection: "resources", field: "thumbnailUrl", labelField: "title" },
     { collection: "gallery", field: "src", labelField: "alt" },
@@ -83,7 +84,7 @@ export async function findImageReferences(asset: { id: string; key?: string | nu
         }
     }));
 
-    return found.slice(0, MAX_REFERENCES_REPORTED);
+    return found.sort((a, b) => Number(b.id === "unknown") - Number(a.id === "unknown")).slice(0, MAX_REFERENCES_REPORTED);
 }
 
 /** Human summary of where an asset is used, for API error bodies. */

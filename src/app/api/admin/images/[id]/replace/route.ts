@@ -18,6 +18,7 @@ import {
     readImageUpload,
 } from "@/lib/imageStashServer";
 import {
+    deleteObjectPermanent,
     extFor,
     getStorageConfig,
     uploadObject,
@@ -62,10 +63,11 @@ export async function POST(request: Request, context: RouteContext) {
         const db = getAdminFirestore();
         const ref = db.collection("image_assets").doc(id);
         const snap = await ref.get();
-        if (!snap.exists) {
+        if (!snap.exists || !snap.updateTime) {
             return NextResponse.json({ error: "Image not found." }, { status: 404 });
         }
-        const previous = snap.data() as { key?: string | null; revision?: number };
+        const previous = snap.data() as { key?: string | null; revision?: number; deleting?: boolean };
+        if (previous.deleting) return NextResponse.json({ error: "Finish deleting this image before replacing it." }, { status: 409 });
 
         const upload = await readImageUpload(request);
         const ext = upload.optimized.ext || extFor(upload.optimized.contentType) || ".bin";
@@ -77,19 +79,29 @@ export async function POST(request: Request, context: RouteContext) {
         await uploadObject(config, key, upload.optimized.data, upload.optimized.contentType);
 
         const { FieldValue } = await import("firebase-admin/firestore");
-        await ref.set({
-            key,
-            url: friendlyImageUrl(id),
-            filename: upload.file.name.slice(0, 180) || sanitizeImageName(upload.file.name),
-            contentType: upload.optimized.contentType,
-            size: upload.optimized.data.length,
-            originalSize: upload.original.length,
-            checksum: upload.checksum,
-            provider: "b2",
-            externalUrl: FieldValue.delete(),
-            revision: FieldValue.increment(1),
-            updatedAt: FieldValue.serverTimestamp(),
-        }, { merge: true });
+        try {
+            await ref.update({
+                key,
+                url: friendlyImageUrl(id),
+                filename: upload.file.name.slice(0, 180) || sanitizeImageName(upload.file.name),
+                contentType: upload.optimized.contentType,
+                size: upload.optimized.data.length,
+                originalSize: upload.original.length,
+                checksum: upload.checksum,
+                provider: "b2",
+                externalUrl: FieldValue.delete(),
+                revision: FieldValue.increment(1),
+                updatedAt: FieldValue.serverTimestamp(),
+            }, { lastUpdateTime: snap.updateTime });
+        } catch (error) {
+            try {
+                if ((await ref.get()).get("key") !== key) await deleteObjectPermanent(config, key);
+            } catch { console.error("[image-stash] Could not verify or roll back replacement upload."); }
+            if ([5, 9].includes(Number((error as { code?: unknown }).code))) {
+                return NextResponse.json({ error: "The image changed during replacement. Refresh and try again." }, { status: 409 });
+            }
+            throw error;
+        }
 
         await logServerActivity(ctx.uid, ctx.name, "REPLACE_IMAGE_ASSET", {
             assetId: id,

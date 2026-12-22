@@ -1,5 +1,7 @@
 "use client";
 
+import { useActionDialog } from "@/components/ui/ActionDialog";
+
 /* eslint-disable @next/next/no-img-element */
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "@/components/admin/Workspace";
@@ -8,6 +10,8 @@ import {
     RefreshCw, Search, Trash2, Upload, X,
 } from "lucide-react";
 import PageHeader from "@/components/ui/PageHeader";
+import Modal from "@/components/ui/Modal";
+import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/Toast";
 import { StoredImage } from "@/types";
 import { subscribeToImageAssets } from "@/services/imageAssets";
@@ -20,6 +24,7 @@ import {
 } from "@/lib/imageStash";
 import {
     AssetInUseError,
+    StashRecentSignInError,
     ImageReference,
     deleteStashImage,
     importAlumniImages,
@@ -72,6 +77,8 @@ function formatDate(value: unknown): string {
 }
 
 export default function ImageStashPage() {
+    const ask = useActionDialog();
+    const router = useRouter();
     const [assets, setAssets] = useState<StoredImage[]>([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState("");
@@ -184,14 +191,16 @@ export default function ImageStashPage() {
     };
 
     const handleDelete = async (asset: StoredImage) => {
-        const confirmed = confirm(`Delete "${asset.filename}" from the Image Stash? This cannot be undone.`);
+        const confirmed = (await ask({ title: "Delete image", description: `Delete "${asset.filename}" from the Image Stash? This cannot be undone.`, action: "Delete image", destructive: true })) !== null;
         if (!confirmed) return;
         setDeletingId(asset.id);
         try {
             const result = await deleteStashImage(asset.id);
             success(result.message);
         } catch (err) {
-            if (err instanceof AssetInUseError) {
+            if (err instanceof StashRecentSignInError) {
+                if (await ask({ title: "Sign in again", description: "Deleting images requires a recent sign-in. Once signed in, return to Image Stash and confirm the deletion again.", action: "Go to sign in" }) !== null) router.push("/auth/login");
+            } else if (err instanceof AssetInUseError) {
                 setBlocked({ asset, references: err.references });
             } else {
                 error(err instanceof Error ? err.message : "Could not delete the image.");
@@ -206,9 +215,7 @@ export default function ImageStashPage() {
             error("Choose an image file to replace this asset.");
             return;
         }
-        const confirmed = confirm(
-            `Replace "${asset.filename}" everywhere it is used? Its friendly URL stays the same, so every profile showing this image will show the new one.`,
-        );
+        const confirmed = (await ask({ title: "Replace shared image", description: `Replace "${asset.filename}" everywhere it is used? Its friendly URL stays the same, so every profile showing this image will show the new one.`, action: "Replace image", destructive: true })) !== null;
         if (!confirmed) return;
         setReplacingId(asset.id);
         setReplaceProgress(0);
@@ -428,6 +435,7 @@ export default function ImageStashPage() {
                                 />
                                 <button
                                     onClick={() => setPreview(asset)}
+                                    disabled={asset.deleting}
                                     aria-label={`Preview ${asset.filename}`}
                                     className="absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-white"
                                 >
@@ -462,9 +470,10 @@ export default function ImageStashPage() {
                                 </div>
 
                                 <div className="flex items-center gap-2 bg-black/40 border border-white/10 rounded-lg px-2 py-1.5">
-                                    <code className="text-[11px] text-gray-400 truncate flex-1" title={asset.url}>{asset.url}</code>
+                                    <code className="text-[11px] text-gray-400 truncate flex-1" title={asset.deleting ? undefined : asset.url}>{asset.deleting ? "Unavailable during deletion" : asset.url}</code>
                                     <button
                                         onClick={() => void copyUrl(asset)}
+                                        disabled={asset.deleting}
                                         aria-label={`Copy friendly URL for ${asset.filename}`}
                                         className="p-1 text-gray-400 hover:text-white hover:bg-white/10 rounded transition-colors shrink-0"
                                     >
@@ -481,6 +490,7 @@ export default function ImageStashPage() {
                                             accept="image/jpeg,image/png,image/gif,image/webp,image/avif"
                                             className="sr-only"
                                             aria-label={`Replace ${asset.filename}`}
+                                            disabled={asset.deleting || deletingId === asset.id}
                                             onChange={(event) => {
                                                 const file = event.target.files?.[0];
                                                 event.target.value = "";
@@ -491,6 +501,7 @@ export default function ImageStashPage() {
 
                                     <button
                                         onClick={() => void copyUrl(asset)}
+                                        disabled={asset.deleting}
                                         className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-400 hover:text-white transition-colors"
                                     >
                                         <Copy size={13} aria-hidden="true" /> Copy URL
@@ -498,14 +509,14 @@ export default function ImageStashPage() {
 
                                     <button
                                         onClick={() => void handleDelete(asset)}
-                                        disabled={deletingId === asset.id}
+                                        disabled={deletingId === asset.id || replacingId === asset.id}
                                         aria-label={`Delete ${asset.filename}`}
                                         className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-400 hover:text-red-400 transition-colors disabled:opacity-50"
                                     >
                                         {deletingId === asset.id
                                             ? <Loader2 size={13} className="animate-spin" />
                                             : <Trash2 size={13} />}
-                                        Delete
+                                        {asset.deleting ? "Retry deletion" : "Delete"}
                                     </button>
                                 </div>
                             </div>
@@ -523,13 +534,7 @@ export default function ImageStashPage() {
             </p>
 
             {preview && (
-                <div
-                    className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm"
-                    role="dialog"
-                    aria-modal="true"
-                    aria-labelledby="image-preview-title"
-                    onClick={(event) => { if (event.target === event.currentTarget) setPreview(null); }}
-                >
+                <Modal labelledBy="image-preview-title" onDismiss={() => setPreview(null)}>
                     <div className="bg-[#111] border border-white/10 rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto shadow-2xl">
                         <div className="flex items-center justify-between gap-4 p-4 border-b border-white/10">
                             <h2 id="image-preview-title" className="font-bold truncate">{preview.filename || "Image"}</h2>
@@ -589,18 +594,12 @@ export default function ImageStashPage() {
                             </div>
                         </div>
                     </div>
-                </div>
+                </Modal>
             )}
 
             {blocked && (
-                <div
-                    className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm"
-                    role="dialog"
-                    aria-modal="true"
-                    aria-labelledby="image-in-use-title"
-                    onClick={(event) => { if (event.target === event.currentTarget) setBlocked(null); }}
-                >
-                    <div className="bg-[#111] border border-amber-500/30 rounded-2xl w-full max-w-lg shadow-2xl">
+                <Modal labelledBy="image-in-use-title" onDismiss={() => setBlocked(null)}>
+                    <div className="bg-[#111] border border-amber-500/30 rounded-2xl w-full max-w-lg max-h-[90dvh] overflow-y-auto shadow-2xl">
                         <div className="p-5 border-b border-white/10 flex items-start gap-3">
                             <AlertTriangle className="text-amber-400 shrink-0 mt-0.5" size={20} aria-hidden="true" />
                             <div className="min-w-0">
@@ -629,13 +628,14 @@ export default function ImageStashPage() {
                             ) : <span />}
                             <button
                                 onClick={() => setBlocked(null)}
+                                data-initial-focus
                                 className="px-4 py-2 bg-white/10 hover:bg-white/15 rounded-lg text-sm font-semibold transition-colors"
                             >
                                 Close
                             </button>
                         </div>
                     </div>
-                </div>
+                </Modal>
             )}
         </div>
     );

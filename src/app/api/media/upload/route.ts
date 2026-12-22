@@ -57,12 +57,6 @@ export async function POST(request: Request) {
         const onboarding = ctx.scope === 'onboarding' && ctx.role !== 'pending';
         if (!ctx.isAdmin && !ctx.isExCore && !onboarding) return forbidden('approved account');
 
-        const config = getStorageConfig();
-        if (!config) {
-            console.error('B2 environment variables not configured');
-            return NextResponse.json({ error: 'Object storage is not configured. Set the B2_* environment variables (B2_S3_ENDPOINT, B2_REGION, B2_BUCKET_NAME, B2_APPLICATION_KEY_ID, B2_APPLICATION_KEY) and restart the server.' }, { status: 503 });
-        }
-
         const { file, value: path } = await readMediaForm(request, 'path');
 
         // Validate namespace
@@ -73,14 +67,25 @@ export async function POST(request: Request) {
         }
 
         const personal = ['profiles', 'avatars', 'team_profiles'].includes(path);
+        const eventImage = path === 'event-images' || path === 'event-covers';
         const resource = path === 'resource-thumbnails' || path === 'resources' || path.startsWith('resources/');
         if (personal) {
             if (!/^[\w-]{1,64}$/.test(ctx.uid || '') ||
                 (ctx.isExCore && path === 'team_profiles') || (onboarding && path !== 'team_profiles')) {
                 return forbidden('personal image');
             }
-        } else if (!hasPermission(ctx, 'gallery.manage') && !(resource && hasPermission(ctx, 'resources.manage'))) {
-            return forbidden('media namespace');
+        } else if (eventImage) {
+            if (!['gallery.manage', 'events.manage', 'events.create', 'events.edit'].some(grant => hasPermission(ctx, grant))) return forbidden('event image upload');
+        } else if (resource) {
+            if (!hasPermission(ctx, 'gallery.manage') && !hasPermission(ctx, 'resources.manage')) return forbidden('resources.manage');
+        } else if (!hasPermission(ctx, 'gallery.manage')) {
+            return forbidden('gallery.manage');
+        }
+
+        const config = getStorageConfig();
+        if (!config) {
+            console.error('B2 environment variables not configured');
+            return NextResponse.json({ error: 'Object storage is not configured. Set the B2_* environment variables (B2_S3_ENDPOINT, B2_REGION, B2_BUCKET_NAME, B2_APPLICATION_KEY_ID, B2_APPLICATION_KEY) and restart the server.' }, { status: 503 });
         }
 
         // Read and sniff real content — never trust the browser-provided type.
@@ -91,7 +96,7 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Unsupported file content (jpg/png/gif/webp/avif/mp4/webm/pdf only).' }, { status: 400 });
         }
 
-        const imageOnly = ['profiles', 'avatars', 'team_profiles', 'resource-thumbnails', 'resources/images'].includes(path);
+        const imageOnly = (eventImage && !hasPermission(ctx, 'gallery.manage')) || ['profiles', 'avatars', 'team_profiles', 'resource-thumbnails', 'resources/images'].includes(path);
         if ((imageOnly && sniffed.type !== 'image') || (path === 'resources/pdfs' && sniffed.type !== 'pdf')) {
             return NextResponse.json({ error: 'File type is not allowed for this upload path.' }, { status: 400 });
         }

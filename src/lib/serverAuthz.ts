@@ -39,21 +39,33 @@ export async function resolveAccount(uid: string) {
         isCTO, isAdmin, isExCore: scope === "former", permissions };
 }
 
-export async function getAdminContext(request: Request): Promise<ServerAuthContext | null> {
+type AdminAuthorization = { context: ServerAuthContext; failure?: never } | { context: null; failure: 'sign-in' | 'recent-sign-in' | 'unavailable' };
+
+export async function getAdminAuthorization(request: Request): Promise<AdminAuthorization> {
     try {
         const auth = await verifyAuthToken(request);
-        if (!auth || !isRecent(auth.authTime, 8 * 3600)) return null;
+        if (!auth || !isRecent(auth.authTime, 8 * 3600)) return { context: null, failure: 'sign-in' };
         const ctx = await resolveAccount(auth.uid);
-        if (!ctx) return null;
-        if (ctx.isAdmin && process.env.ADMIN_REQUIRE_MFA === 'true' && !auth.mfa) return null;
+        if (!ctx) return { context: null, failure: 'sign-in' };
+        if (ctx.isAdmin && process.env.ADMIN_REQUIRE_MFA === 'true' && !auth.mfa) return { context: null, failure: 'sign-in' };
         const path = new URL(request.url).pathname;
         const sensitive = request.method === 'DELETE' || /\/(create-admin|role|roles\/save|delete-b2|delete-avatar|events\/workflow|forms\/delete|send-email|birthday-send|students)\/?$/.test(path);
-        if (sensitive && request.method !== 'GET' && !isRecent(auth.authTime)) return null;
-        return ctx;
+        if (sensitive && request.method !== 'GET' && !isRecent(auth.authTime)) return { context: null, failure: 'recent-sign-in' };
+        return { context: ctx };
     } catch {
         console.error('[auth] Unable to resolve account');
-        return null;
+        return { context: null, failure: 'unavailable' };
     }
+}
+
+export async function getAdminContext(request: Request): Promise<ServerAuthContext | null> {
+    return (await getAdminAuthorization(request)).context;
+}
+
+export function authorizationError(failure: NonNullable<AdminAuthorization['failure']>) {
+    if (failure === 'recent-sign-in') return Response.json({ code: 'RecentSignInRequired', error: 'This action requires a recent sign-in. Sign in again and retry.' }, { status: 401 });
+    if (failure === 'unavailable') return Response.json({ error: 'Admin access could not be checked. Try again shortly.' }, { status: 503 });
+    return unauthorized();
 }
 
 export function hasPermission(ctx: ServerAuthContext | null, permissionId: string): boolean {

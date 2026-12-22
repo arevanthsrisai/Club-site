@@ -1,5 +1,7 @@
 "use client";
 
+import { useActionDialog } from "@/components/ui/ActionDialog";
+
 import { useEffect, useState } from "react";
 import Link, {useWorkspace,useAccess} from "@/components/admin/Workspace";
 import {useRouter} from "next/navigation";
@@ -11,6 +13,7 @@ import {computeAvailability, FORM_STATUS_LABEL} from "@/lib/forms";
 const button = "inline-flex items-center rounded-xl border border-white/15 px-3 py-2 text-sm font-medium hover:bg-white/10 disabled:opacity-50";
 
 export default function FormsAdmin() {
+    const ask = useActionDialog();
     const [forms,setForms]=useState<Form[]|null>(null);
     const [error,setError]=useState(false);
     const [search,setSearch]=useState("");
@@ -29,8 +32,9 @@ export default function FormsAdmin() {
         setBusy(true);
         try {
             if (action==="delete") {
-                if (!confirm(`Delete “${form.title}” and ${form.submissionCount} responses permanently?`)) return;
-                if (form.submissionCount && prompt("Type the exact form title to confirm deletion.")!==form.title) return;
+                if (await ask({ title: "Delete form", description: `Delete “${form.title}” and ${form.submissionCount} responses permanently?`, action: "Delete form", destructive: true,
+                    field: form.submissionCount ? { label: "Type the exact form title to confirm deletion", validate: value => value === form.title } : undefined,
+                }) === null) return;
                 await deleteForm(form.id);
                 toast.success("Form deleted.");
             } else {

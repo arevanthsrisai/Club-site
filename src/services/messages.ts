@@ -14,12 +14,12 @@ export async function saveMessage(data: Omit<ContactMessage, "id" | "timestamp">
     return docRef.id;
 }
 
-export function subscribeToMessages(callback: (messages: ContactMessage[]) => void) {
+export function subscribeToMessages(callback: (messages: ContactMessage[]) => void, onError?: (error: Error) => void) {
     const q = query(collection(db, "messages"), orderBy("timestamp", "desc"));
     return onSnapshot(q, (snapshot) => {
         const messages = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() } as ContactMessage));
         callback(messages);
-    }, () => callback([]));
+    }, error => onError ? onError(error) : callback([]));
 }
 
 /**

@@ -1,5 +1,7 @@
 "use client";
 
+import { useActionDialog } from "@/components/ui/ActionDialog";
+
 import { useState, useEffect, useMemo, useCallback } from "react";
 import {
     AdminProfile, subscribeToAllAdmins, subscribeToRoles,
@@ -91,6 +93,7 @@ function buildBatchGroups(members: ExCoreMember[]): BatchGroup[] {
 }
 
 export default function AdminExCorePage() {
+    const ask = useActionDialog();
     const [members, setMembers] = useState<ExCoreMember[]>([]);
     const [admins, setAdmins] = useState<AdminProfile[]>([]);
     const [roles, setRoles] = useState<ClubRole[]>(withBuiltIns([]));
@@ -281,7 +284,7 @@ export default function AdminExCorePage() {
     };
 
     const handleDelete = async (m: ExCoreMember) => {
-        if (!confirm(`Remove ${m.name} from Ex-Core?${m.linkedUserId ? " Their admin account returns to the team listings." : ""}`)) return;
+        if (await ask({ title: "Remove Ex-Core profile", description: `Remove ${m.name} from Ex-Core?${m.linkedUserId ? " Their admin account returns to the team listings." : ""}`, action: "Remove profile", destructive: true }) === null) return;
         try {
             const res = await fetch("/api/ex-core", {
                 method: "DELETE",

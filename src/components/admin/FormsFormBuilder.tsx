@@ -1,5 +1,7 @@
 "use client";
 
+import { useActionDialog } from "@/components/ui/ActionDialog";
+
 import { useWorkspace, useAccess } from "@/components/admin/Workspace";
 
 /**
@@ -8,7 +10,7 @@ import { useWorkspace, useAccess } from "@/components/admin/Workspace";
  * - Details (title, description, status, open/close windows)
  * - Field editor: add, edit, reorder (drag + buttons), duplicate, remove
  * - Live preview rendered through the same component the public page uses
- * - Unsaved-changes guard (browser-level + explicit "Leave?" dialog)
+ * - Unsaved-changes reminder and explicit exit confirmation
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {FormSettings} from "@/types/forms";
@@ -89,6 +91,7 @@ function localInputToIso(v: string): string | null {
 }
 
 export default function FormBuilder({ initial }: { initial: { id: string | null; draft: BuilderDraft } }) {
+    const ask = useActionDialog();
     const router = useRouter();
     const base = useWorkspace();
     const access = useAccess();
@@ -120,21 +123,9 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
     const [expandedFieldId, setExpandedFieldId] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const [clientError, setClientError] = useState("");
-    const [leaveConfirm, setLeaveConfirm] = useState(false);
     const dragIndex = useRef<number | null>(null);
 
     const dirty = useMemo(() => JSON.stringify(draft) !== initialJson, [draft, initialJson]);
-
-    // Warn before closing/refreshing the tab with unsaved work.
-    useEffect(() => {
-        if (!dirty) return;
-        const handler = (e: BeforeUnloadEvent) => {
-            e.preventDefault();
-            e.returnValue = "";
-        };
-        window.addEventListener("beforeunload", handler);
-        return () => window.removeEventListener("beforeunload", handler);
-    }, [dirty]);
 
     const update = (patch: Partial<BuilderDraft>) => setDraft(d => ({ ...d, ...patch }));
 
@@ -146,11 +137,10 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
         update({ fields });
     };
 
-    const removeField = (index: number) => {
+    const removeField = async (index: number) => {
         const field = draft.fields[index];
-        if (!confirm(`Remove field "${field.label || "Unnamed"}"? Existing responses for it stay in history but will no longer show new answers.`)) return;
-        const fields = draft.fields.filter((_, i) => i !== index);
-        update({ fields });
+        if (await ask({ title: "Remove form field", description: `Remove field "${field.label || "Unnamed"}"? Existing responses for it stay in history but will no longer show new answers.`, action: "Remove field", destructive: true }) === null) return;
+        setDraft(current => ({ ...current, fields: current.fields.filter(item => item.id !== field.id) }));
     };
 
     const duplicateField = (index: number) => {
@@ -199,7 +189,7 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
             setInitialJson(JSON.stringify(clean));
             if (!id) {
                 setId(saved.id);
-                toast.success("Form created as a draft. Publish it when it is ready.");
+                toast.success(clean.status === "draft" ? "Draft form created." : clean.status === "published" ? "Form created and published." : "Form created.");
                 router.replace(access.isCTO || access.permissions.some(key=>['events.manage','forms.manage','forms.edit'].includes(key)) ? `${base}/forms/${saved.id}/edit` : `${base}/forms`);
             } else {
                 toast.success("Form saved.");
@@ -218,14 +208,17 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
                     <button
                         type="button"
                         aria-label="Go back"
-                        className={`h-10 w-10 shrink-0 rounded-full border border-white/10 hover:bg-white/10 text-white transition-colors grid place-items-center ${dirty ? "" : ""}`}
-                        onClick={() => (dirty ? setLeaveConfirm(true) : window.history.back())}
+                        className="h-10 w-10 shrink-0 rounded-full border border-white/10 hover:bg-white/10 text-white transition-colors grid place-items-center"
+                        onClick={async () => {
+                            if (dirty && await ask({ title: "Discard unsaved changes?", description: "Your edits will be lost if you leave without saving.", action: "Discard changes", destructive: true }) === null) return;
+                            router.push(`${base}/forms`);
+                        }}
                     >
                         <ArrowLeft size={18} aria-hidden="true" />
                     </button>
                     <h1 className="text-2xl font-bold text-white">
                         {id ? "Edit form" : "New form"}
-                        {dirty && <span title="Unsaved changes" className="ml-2 inline-block h-2 w-2 rounded-full bg-amber-400 align-middle" aria-label="Unsaved changes" />}
+                        {dirty && <span className="ml-2 text-sm font-medium text-amber-300">Unsaved changes — save before leaving</span>}
                     </h1>
                 </div>
                 <div className="flex items-center gap-2">
@@ -451,29 +444,7 @@ export default function FormBuilder({ initial }: { initial: { id: string | null;
                 )}
             </div>
 
-            {/* Unsaved-changes leaving dialog */}
-            {leaveConfirm && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-labelledby="leave-title">
-                    <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-gray-900 p-6">
-                        <h2 id="leave-title" className="text-lg font-bold text-white flex items-center gap-2">
-                            <AlertTriangle size={18} className="text-amber-400" aria-hidden="true" /> Unsaved changes
-                        </h2>
-                        <p className="mt-2 text-sm text-gray-300">Leave without saving? Your edits to this form will be lost.</p>
-                        <div className="mt-5 flex justify-end gap-2">
-                            <button type="button" onClick={() => setLeaveConfirm(false)} className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-sm text-gray-300 hover:bg-white/10 transition-colors">
-                                Keep editing
-                            </button>
-                            <button
-                                type="button"
-                                className="rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500 transition-colors"
-                                onClick={() => { router.push(`${base}/forms`); }}
-                            >
-                                Leave without saving
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
+
         </div>
     );
 }

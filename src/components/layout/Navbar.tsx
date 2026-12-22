@@ -5,7 +5,7 @@ import Image from "next/image";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { useState, useEffect, useRef } from "react";
-import { useAuth, signOut } from "@/lib/auth";
+import { useAuth, useSignOut } from "@/lib/auth";
 import { getAuthHeaders } from "@/lib/authHeaders";
 import { LayoutDashboard, LogOut, UserRound } from "lucide-react";
 import { db } from "@/lib/firebase";
@@ -29,6 +29,7 @@ const resources = [
 ];
 
 function AccountMenu({ uid, initial, staff }: { uid: string; initial: string; staff: boolean }) {
+    const signOut = useSignOut();
     const [avatar, setAvatar] = useState<string | null>(null);
     const [open, setOpen] = useState(false);
     const [access, setAccess] = useState<"checking" | "admin" | "member" | "login">("checking");
@@ -87,7 +88,7 @@ function AccountMenu({ uid, initial, staff }: { uid: string; initial: string; st
                     </a>
                 )}
                 <button type="button" onClick={async () => {
-                    try { await signOut(); } finally { window.location.replace("/"); }
+                    if (await signOut()) window.location.replace("/");
                 }}><LogOut size={17} aria-hidden="true" />Sign out</button>
             </div>
         </div>

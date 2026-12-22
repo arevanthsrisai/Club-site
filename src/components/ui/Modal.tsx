@@ -4,10 +4,11 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 /** Mount only while open. The browser owns focus containment, nested Escape
  * handling, and focus restoration, including on route changes. */
-export default function Modal({ children, label, labelledBy, onDismiss, className = "items-center justify-center p-3 sm:p-5" }: {
+export default function Modal({ children, label, labelledBy, describedBy, onDismiss, className = "items-center justify-center p-3 sm:p-5" }: {
     children: ReactNode;
     label?: string;
     labelledBy?: string;
+    describedBy?: string;
     onDismiss: () => void;
     className?: string;
 }) {
@@ -25,6 +26,7 @@ export default function Modal({ children, label, labelledBy, onDismiss, classNam
             ref={ref}
             aria-label={label}
             aria-labelledby={labelledBy}
+            aria-describedby={describedBy}
             className={`relu-modal ${className}`}
             onCancel={(event) => {
                 event.preventDefault();

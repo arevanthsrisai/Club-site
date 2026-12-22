@@ -1,4 +1,6 @@
 "use client";
+
+import { useActionDialog } from "@/components/ui/ActionDialog";
 import { EVENT_TYPES, EVENT_LABELS, eventTypeOf } from '@/lib/eventTypes';
 
 import { useWorkspace } from "@/components/admin/Workspace";
@@ -19,6 +21,7 @@ interface EventFormProps {
 }
 
 export default function EventForm({ initialData, isEdit = false }: EventFormProps) {
+    const ask = useActionDialog();
     const router = useRouter();
     const base = useWorkspace();
     const [loading, setLoading] = useState(false);
@@ -74,7 +77,7 @@ export default function EventForm({ initialData, isEdit = false }: EventFormProp
         return "";
     };
 
-    const handleDateChange = (value: string) => {
+    const handleDateChange = async (value: string) => {
         setDateInput(value);
         const stored = inputDateToStored(value);
         setFormData(prev => ({ ...prev, date: stored ?? "" }));
@@ -82,9 +85,10 @@ export default function EventForm({ initialData, isEdit = false }: EventFormProp
         if (!stored) return;
         const picked = new Date(value + "T00:00:00"); // local midnight — the chosen day, never UTC-shifted
         const now = new Date();
+        now.setHours(0, 0, 0, 0);
         if (picked < now && formData.status === "upcoming") {
             // Suggest instead of silently switching; the admin keeps control.
-            if (confirm("This date is in the past. Switch status to 'Past'?")) {
+            if (await ask({ title: "Change event status", description: "This date is in the past. Switch status to 'Past'?", action: "Switch to Past" }) !== null) {
                 setFormData(prev => ({ ...prev, status: "past" }));
             }
         } else if (picked > now && formData.status === "past") {

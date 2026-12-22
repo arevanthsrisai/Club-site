@@ -229,6 +229,8 @@ export interface StoredImage {
     uploadedBy?: string;
     uploadedByName?: string;
     revision?: number;
+    /** Storage cleanup is in progress or awaiting a retry. Do not reuse this asset. */
+    deleting?: boolean;
     createdAt: any;
     updatedAt?: any;
 }

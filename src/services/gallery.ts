@@ -32,6 +32,7 @@ export async function addToGallery(image: Omit<GalleryImage, "id" | "timestamp">
 }
 
 export async function deleteFromGallery(id: string) {
+    assertWritable();
     try {
         const docRef = doc(db, "gallery", id);
         const docSnap = await getDoc(docRef);
@@ -45,7 +46,8 @@ export async function deleteFromGallery(id: string) {
                 // — both are cleaned up in the same call when present.
                 const { getAuthHeaders } = await import("@/lib/authHeaders");
                 const headers = await getAuthHeaders();
-                if (headers) {
+                if (!headers) throw new Error("Sign in again before deleting gallery media.");
+                {
                     const res = await fetch("/api/gallery/delete", {
                         method: "POST",
                         headers: { "Content-Type": "application/json", ...headers },
@@ -55,15 +57,17 @@ export async function deleteFromGallery(id: string) {
                             ...(data.originalKey ? { originalKey: data.originalKey } : {}),
                         }),
                     });
-                    if (!res.ok) throw new Error(`Stored file delete failed (${res.status})`);
+                    const reply = await res.json().catch(() => null);
+                    if (!res.ok || reply?.success !== true || reply?.partialFailures?.length) {
+                        throw new Error(reply?.error || "Some stored files could not be removed. Retry before removing this gallery entry.");
+                    }
                 }
             } else {
                 // Legacy items live in Firebase Storage.
-                await deleteFileByUrl(data.src);
+                await deleteFileByUrl(data.src, { strict: true });
             }
         }
 
-        assertWritable();
         await deleteDoc(docRef);
     } catch (error) {
         console.error("Error deleting gallery item:", error);

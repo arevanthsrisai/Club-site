@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import {
-    getAdminContext,
+    authorizationError,
+    getAdminAuthorization,
     forbidden,
     logServerActivity,
-    unauthorized,
 } from "@/lib/serverAuthz";
 import { getAdminFirestore } from "@/lib/firebaseAdmin";
-import { isAssetId } from "@/lib/imageStash";
+import { IMAGE_STASH_NAMESPACE, isAssetId } from "@/lib/imageStash";
 import { canDeleteFromStash } from "@/lib/imageStashServer";
 import { describeReferences, findImageReferences } from "@/lib/imageReferences";
 import { deleteObjectPermanent, getStorageConfig, validateKey } from "@/lib/objectStorage";
@@ -29,8 +29,9 @@ interface RouteContext {
  * entry removed; the original file is untouched (reported honestly).
  */
 export async function DELETE(request: Request, context: RouteContext) {
-    const ctx = await getAdminContext(request);
-    if (!ctx) return unauthorized();
+    const auth = await getAdminAuthorization(request);
+    if (!auth.context) return authorizationError(auth.failure);
+    const ctx = auth.context;
     if (!canDeleteFromStash(ctx)) return forbidden("gallery.manage");
 
     const { id } = await context.params;
@@ -41,16 +42,21 @@ export async function DELETE(request: Request, context: RouteContext) {
     const db = getAdminFirestore();
     const ref = db.collection("image_assets").doc(id);
     const snap = await ref.get();
-    if (!snap.exists) {
+    if (!snap.exists || !snap.updateTime) {
         return NextResponse.json({ error: "Image not found." }, { status: 404 });
     }
     const asset = snap.data() as {
         key?: string | null;
         provider?: string;
-        filename?: string;
+        deleting?: boolean;
     };
 
-    const references = await findImageReferences({ id, key: asset.key ?? null });
+    // A B2 import can be owned by a different module; remove the index only.
+    const ownedKey = asset.key?.startsWith(`${IMAGE_STASH_NAMESPACE}/`) ? asset.key : null;
+    const references = await findImageReferences({ id, key: ownedKey });
+    if (references.some(reference => reference.id === "unknown")) {
+        return NextResponse.json({ error: "Image references could not be checked. No image was removed; try again shortly." }, { status: 503 });
+    }
     if (references.length > 0) {
         return NextResponse.json(
             {
@@ -62,20 +68,23 @@ export async function DELETE(request: Request, context: RouteContext) {
         );
     }
 
-    let storageDeleted = false;
-    if (asset.key) {
-        if (!validateKey(asset.key)) {
-            return NextResponse.json({ error: "Stored object key failed validation." }, { status: 500 });
-        }
-        const config = getStorageConfig();
-        if (!config) {
-            return NextResponse.json({ error: "Object storage is not configured." }, { status: 503 });
-        }
-        await deleteObjectPermanent(config, asset.key);
-        storageDeleted = true;
-    }
+    const storageDeleted = Boolean(ownedKey);
+    if (ownedKey && !validateKey(ownedKey)) return NextResponse.json({ error: "Stored object key failed validation." }, { status: 500 });
+    const config = ownedKey ? getStorageConfig() : null;
+    if (ownedKey && !config) return NextResponse.json({ error: "Image storage is not configured. No image was removed." }, { status: 503 });
 
-    await ref.delete();
+    try {
+        // Freeze the revision before deleting bytes; keep this record on failure for retry.
+        const version = asset.deleting ? snap.updateTime : (await ref.update({ deleting: true }, { lastUpdateTime: snap.updateTime })).writeTime;
+        if (ownedKey && config) await deleteObjectPermanent(config, ownedKey);
+        await ref.delete({ lastUpdateTime: version });
+    } catch (error) {
+        if ([5, 9].includes(Number((error as { code?: unknown }).code))) {
+            return NextResponse.json({ error: "The image changed during deletion. Refresh before retrying." }, { status: 409 });
+        }
+        console.error("[image-stash] Delete failed; check Firestore and B2 version listing/deletion permissions.");
+        return NextResponse.json({ error: "Image deletion could not be completed. Try again or contact an operator if it persists." }, { status: 503 });
+    }
 
     await logServerActivity(ctx.uid, ctx.name, "DELETE_IMAGE_ASSET", {
         assetId: id,
@@ -88,6 +97,6 @@ export async function DELETE(request: Request, context: RouteContext) {
         storageDeleted,
         message: storageDeleted
             ? "Image deleted from storage."
-            : "Removed from the stash index. The original file lives on an external provider and was not deleted.",
+            : "Removed from the stash index. The original file was not deleted.",
     });
 }

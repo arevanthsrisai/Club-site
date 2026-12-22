@@ -139,11 +139,14 @@ describe('API route contracts (authorization cannot be stripped silently)', () =
     const deliveryRoute = readFileSync('./src/app/api/images/[id]/route.ts', 'utf8');
 
     test('every stash write route authenticates and authorizes server-side', () => {
-        for (const source of [uploadRoute, deleteRoute, replaceRoute, importRoute]) {
+        for (const source of [uploadRoute, replaceRoute, importRoute]) {
             assert.ok(source.includes('getAdminContext'), 'must resolve the caller from a verified token');
             assert.ok(source.includes('unauthorized('), 'must reject unauthenticated callers');
             assert.ok(source.includes('forbidden('), 'must reject callers without permission');
         }
+        assert.match(deleteRoute, /getAdminAuthorization\(request\)/);
+        assert.match(deleteRoute, /if \(!auth\.context\) return authorizationError\(auth\.failure\)/);
+        assert.match(deleteRoute, /if \(!canDeleteFromStash\(ctx\)\) return forbidden\("gallery\.manage"\)/);
     });
 
     test('upload validates real image bytes and audited storage', () => {
@@ -154,11 +157,12 @@ describe('API route contracts (authorization cannot be stripped silently)', () =
     });
 
     test('delete refuses referenced assets before removing bytes', () => {
-        const refCheck = deleteRoute.indexOf('findImageReferences');
-        const byteDelete = deleteRoute.indexOf('deleteObjectPermanent');
+        const refCheck = deleteRoute.indexOf('await findImageReferences(');
+        const byteDelete = deleteRoute.indexOf('await deleteObjectPermanent(');
         assert.ok(refCheck > -1, 'must check references');
         assert.ok(byteDelete > -1, 'must delete stored bytes');
         assert.ok(refCheck < byteDelete, 'references are checked before deletion');
+        assert.ok(byteDelete < deleteRoute.indexOf('await ref.delete('), 'keep metadata until object cleanup succeeds');
     });
 
     test('delivery route validates the id and never trusts a stored URL blindly', () => {

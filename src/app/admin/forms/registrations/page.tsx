@@ -1,5 +1,7 @@
 "use client";
 
+import { useActionDialog } from "@/components/ui/ActionDialog";
+
 /**
  * Form submissions management: pick a form, browse/search its submissions and
  * export them in any of the seven supported formats (CSV, XLSX, PDF, DOCX,
@@ -29,6 +31,7 @@ import {
 const PAGE_SIZE = 50;
 
 export default function FormRegistrationsPage() {
+    const ask = useActionDialog();
     const {isCTO,permissions}=useAccess();
     const manage=isCTO || permissions.includes('events.manage') || permissions.includes('forms.manage');
     const canReview=manage || permissions.includes('forms.approve');
@@ -125,7 +128,7 @@ export default function FormRegistrationsPage() {
 
     const selection=filtered.filter(s=>selected.has(s.id)).map(s=>s.id);
     async function decide(status:string) {
-        if (!formId || !selection.length || !confirm(`Mark ${selection.length} responses ${status}?`)) return;
+        if (!formId || !selection.length || await ask({ title: "Update form responses", description: `Mark ${selection.length} responses ${status}?`, action: "Update responses" }) === null) return;
         setBusy(true);
         try {await reviewResponses(formId,selection,status);setSelected(new Set());toast.success("Review saved.");}
         catch(error){toast.error(error instanceof Error ? error.message : "Review failed.");}

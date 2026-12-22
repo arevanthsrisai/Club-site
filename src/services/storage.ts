@@ -34,11 +34,13 @@ export async function uploadImage(file: File, path: string, onProgress?: (progre
 }
 
 // Helper to extract storage path and delete file
-export async function deleteFileByUrl(url: string | undefined | null) {
+export async function deleteFileByUrl(url: string | undefined | null, { strict = false } = {}) {
     if (!url) return;
 
     // Safety check: only delete files from our firebase storage
-    if (!url.includes("firebasestorage.googleapis.com")) return;
+    try {
+        if (new URL(url).hostname !== "firebasestorage.googleapis.com") return;
+    } catch { return; }
 
     try {
         // Create a reference from the HTTPS URL directly
@@ -54,6 +56,6 @@ export async function deleteFileByUrl(url: string | undefined | null) {
             return;
         }
         console.error("Error deleting file from storage:", error);
-        // We generally don't want to throw here to avoid blocking the main delete operation
+        if (strict) throw error;
     }
 }

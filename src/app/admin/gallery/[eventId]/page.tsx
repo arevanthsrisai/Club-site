@@ -1,5 +1,7 @@
 "use client";
 
+import { useActionDialog } from "@/components/ui/ActionDialog";
+
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useParams } from "next/navigation";
 import { getEvents, getEventGallery, addToGallery, deleteFromGallery, logActivity, GalleryImage } from "@/lib/api";
@@ -19,6 +21,7 @@ const MAX_GALLERY_MB = 25;
 const MAX_CONCURRENT_UPLOADS = 3;
 
 export default function EventGalleryManager() {
+    const ask = useActionDialog();
     const params = useParams();
     const eventId = params.eventId as string;
     const { profile } = useAuth();
@@ -230,7 +233,7 @@ export default function EventGalleryManager() {
         setQueue(q => q.map(item => item.status === "queued" ? { ...item, status: "failed", error: message, controller: undefined } : item));
 
     const handleDelete = async (id: string) => {
-        if (!confirm("Delete this item permanently? The stored file will be removed as well.")) return;
+        if (await ask({ title: "Delete gallery item", description: "Delete this item permanently? The stored file will be removed as well.", action: "Delete item", destructive: true }) === null) return;
         try {
             await deleteFromGallery(id);
             if (event) {

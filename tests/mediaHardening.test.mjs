@@ -25,6 +25,8 @@ const mocks = new Map([
     ["@/lib/serverAuth", "export const verifyAuthToken = async () => globalThis.mediaTest.ctx;"],
     ["@/lib/serverAuthz", `
         export const getAdminContext = async () => globalThis.mediaTest.ctx;
+        export const getAdminAuthorization = async () => globalThis.mediaTest.authorization ?? {context: globalThis.mediaTest.ctx};
+        export const authorizationError = failure => Response.json({code: failure === 'recent-sign-in' ? 'RecentSignInRequired' : 'Unauthorized'}, {status:401});
         export const hasPermission = (ctx, p) => Boolean(ctx?.isAdmin && ctx.permissions.includes(p));
         export const unauthorized = () => new Response(null, {status: 401});
         export const forbidden = () => new Response(null, {status: 403});
@@ -46,6 +48,9 @@ const offline = globalThis.mediaTest = {};
 test.beforeEach(() => {
     calls.length = 0;
     delete offline.videoResult;
+    delete offline.authorization;
+    delete offline.references;
+    offline.stashOps = [];
     offline.ctx = {uid: "member-1",  isAdmin: true, permissions: ["gallery.manage"] };
     offline.send = async cmd => { calls.push(cmd.input); return {}; };
 });
@@ -77,7 +82,7 @@ test("gallery deletes validate every key before storage and deduplicate the grou
     assert.equal(calls.length, 0);
     assert.equal((await galleryDelete(json({ key, thumbnailKey: key, originalKey: "gallery/event-1/original.jpg" }))).status, 200);
     assert.equal((await galleryDelete(json({ key: legacy }))).status, 200);
-    assert.deepEqual(calls.map(c => c.Prefix), [key, "gallery/event-1/original.jpg", legacy]);
+    assert.deepEqual(calls.map(c => c.Prefix), ["gallery/event-1/original.jpg", key, legacy]);
 });
 
 test("resource managers cannot erase other namespaces or legacy root keys", async () => {
@@ -188,10 +193,18 @@ mocks.set("@/lib/videoCompress", `
 `);
 mocks.set("@/lib/firebaseAdmin", `
     export const getAdminFirestore = () => ({collection: () => ({
-        doc: () => ({get: async () => ({exists: true, data: () => globalThis.mediaTest.asset})}),
+        doc: () => ({
+            get: async () => ({exists: true, updateTime: 'fixture-revision', data: () => globalThis.mediaTest.asset}),
+            update: async (data, precondition) => { globalThis.mediaTest.stashOps.push(['update', data, precondition]); return {writeTime: 'deleting-revision'}; },
+            delete: async precondition => { globalThis.mediaTest.stashOps.push(['delete', precondition]); },
+        }),
         where() { return this; }, limit() { return this; },
-        get: async () => ({docs: [{id: 'row', data: () => globalThis.mediaTest.asset}]}),
+        get: async () => ({docs: [{id: 'row', data: () => globalThis.mediaTest.asset, get: field => globalThis.mediaTest.asset?.[field]}]}),
     })});
+`);
+mocks.set("@/lib/imageReferences", `
+    export const findImageReferences = async () => globalThis.mediaTest.references ?? [];
+    export const describeReferences = () => 'This image has a reference.';
 `);
 const { POST: upload } = await import("../src/app/api/media/upload/route.ts");
 const { POST: galleryUpload } = await import("../src/app/api/gallery/upload/route.ts");
@@ -310,6 +323,36 @@ test("friendly URLs preserve short-lived images and external redirects but rejec
 const { POST: backfill } = await import("../src/app/api/gallery/backfill-thumbnails/route.ts");
 const { POST: importImages } = await import("../src/app/api/admin/images/import/route.ts");
 const { POST: replaceImage } = await import("../src/app/api/admin/images/[id]/replace/route.ts");
+const { DELETE: deleteStash } = await import("../src/app/api/admin/images/[id]/route.ts");
+
+test("stash deletion challenges stale authentication and protects referenced images", async () => {
+    const request = new Request('https://club.test/api/admin/images/asset-123', {method:'DELETE'});
+    const route = {params:Promise.resolve({id:'asset-123'})};
+    offline.authorization = {context:null, failure:'recent-sign-in'};
+    assert.equal((await (await deleteStash(request, route)).json()).code, 'RecentSignInRequired');
+    delete offline.authorization;
+    offline.asset = {key:'image-stash/example.png'};
+    offline.references = [{id:'draft', collection:'event_drafts'}];
+    assert.equal((await deleteStash(request, route)).status, 409);
+    assert.deepEqual(offline.stashOps, []);
+    assert.deepEqual(calls, []);
+});
+
+test("stash deletion keeps metadata on failed B2 cleanup and retries the same revision", async () => {
+    const request = new Request('https://club.test/api/admin/images/asset-123', {method:'DELETE'});
+    const route = {params:Promise.resolve({id:'asset-123'})};
+    offline.asset = {key:'image-stash/example.png'};
+    offline.send = async () => { throw new Error('provider offline'); };
+    assert.equal((await deleteStash(request, route)).status, 503);
+    assert.deepEqual(offline.stashOps, [['update', {deleting:true}, {lastUpdateTime:'fixture-revision'}]]);
+    offline.asset.deleting = true;
+    offline.send = async cmd => { calls.push(cmd.input); return cmd.input.Prefix ? {Versions:[{Key:offline.asset.key, VersionId:'1'}]} : {}; };
+    const result = await deleteStash(request, route);
+    assert.equal(result.status, 200);
+    assert.equal((await result.json()).storageDeleted, true);
+    assert.deepEqual(calls.map(call => [call.Prefix, call.VersionId]), [[offline.asset.key, undefined], [undefined, '1']]);
+    assert.deepEqual(offline.stashOps.at(-1), ['delete', {lastUpdateTime:'fixture-revision'}]);
+});
 
 test("storage validates B2 regional origins and guards non-route upload calls", async () => {
     await assert.rejects(storage.uploadObject({}, "gallery/..", png, "image/png"));
@@ -387,7 +430,29 @@ test("over-limit transcode output falls back to the accepted original without le
 test("legacy flat gallery items may have event-scoped backfilled posters", async () => {
     const res = await galleryDelete(json({key: "gallery/movie.mp4", thumbnailKey: key}));
     assert.equal(res.status, 200);
-    assert.deepEqual(calls.map(c => c.Prefix), ["gallery/movie.mp4", key]);
+    assert.deepEqual(calls.map(c => c.Prefix), [key, "gallery/movie.mp4"]);
+});
+
+test("gallery variant failures leave the primary file untouched for a safe retry", async () => {
+    const seen = [];
+    offline.send = async command => { seen.push(command.input.Prefix); throw new Error("provider unavailable"); };
+    const res = await galleryDelete(json({key: "gallery/movie.mp4", thumbnailKey: key}));
+    assert.equal(res.status, 500);
+    assert.deepEqual(seen, [key]);
+    assert.match((await res.json()).error, /retry/);
+});
+
+test("event editors can upload event images without inheriting gallery or resource privileges", async () => {
+    offline.ctx = {uid: "event-editor", isAdmin:true, permissions:["events.edit"]};
+    const photo = await sharp({create:{width:30,height:30,channels:3,background:"orange"}}).jpeg().toBuffer();
+    assert.equal((await upload(form(photo,"event-images"))).status, 200);
+    assert.equal((await upload(form(photo,"gallery"))).status, 403);
+    assert.equal((await upload(form(photo,"resources"))).status, 403);
+    const movie = Buffer.from("1a45dfa3874282847765626d1853806701", "hex");
+    assert.equal((await upload(form(movie,"event-images"))).status, 400);
+    assert.equal(calls.length, 1);
+    offline.ctx = {uid: "event-viewer", isAdmin:true, permissions:["events.view"]};
+    assert.equal((await upload(form(photo,"event-images"))).status, 403);
 });
 
 test("gallery photos publish stripped responsive siblings and remove the whole family", async () => {

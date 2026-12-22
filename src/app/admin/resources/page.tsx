@@ -1,6 +1,8 @@
 
 "use client";
 
+import { useActionDialog } from "@/components/ui/ActionDialog";
+
 import { useEffect, useState } from "react";
 import { getResources, createResource, deleteResource, Resource, ResourceCategory } from "@/lib/api";
 import { Trash2, Plus, ExternalLink, FileText, Image as ImageIcon, Link as LinkIcon, BookOpen } from "lucide-react";
@@ -12,6 +14,7 @@ import Image from "next/image";
 import { useToast } from "@/components/ui/Toast";
 
 export default function AdminResourcesPage() {
+    const ask = useActionDialog();
     const { profile } = useAuth();
     const [resources, setResources] = useState<Resource[]>([]);
     const [loading, setLoading] = useState(true);
@@ -76,7 +79,7 @@ export default function AdminResourcesPage() {
     };
 
     const handleDelete = async (resource: Resource) => {
-        if (!confirm(`Are you sure you want to delete "${resource.title}"?`)) return;
+        if (await ask({ title: "Delete resource", description: `Are you sure you want to delete "${resource.title}"?`, action: "Delete resource", destructive: true }) === null) return;
         setLoading(true);
         await deleteResource(resource.id);
 

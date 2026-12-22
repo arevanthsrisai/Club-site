@@ -27,16 +27,7 @@ const ToastContext = createContext<ToastContextType | null>(null);
 
 export function useToast(): ToastContextType {
     const ctx = useContext(ToastContext);
-    if (!ctx) {
-        // Outside the provider, fall back to alert()
-        return {
-            toast: (msg) => alert(msg),
-            success: (msg) => alert(msg),
-            error: (msg) => alert(msg),
-            warning: (msg) => alert(msg),
-            info: (msg) => alert(msg),
-        };
-    }
+    if (!ctx) throw new Error("ToastProvider is missing.");
     return ctx;
 }
 

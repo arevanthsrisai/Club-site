@@ -4,7 +4,7 @@
 import Link, { useAccess, useWorkspace } from "@/components/admin/Workspace";
 import { useRouter, usePathname } from "next/navigation";
 import type { AdminProfile } from "@/types";
-import { signOut } from "@/lib/auth";
+import { useSignOut } from "@/lib/auth";
 import { subscribeToMessages } from "@/services/messages";
 import { unsolvedCount } from "@/lib/messageWorkflow";
 import { EX_CORE_ROLE } from "@/lib/roles";
@@ -20,6 +20,7 @@ export default function Sidebar({ profile, email, onClose }: {
     email: string | null;
     onClose?: () => void;
 }) {
+    const signOut = useSignOut();
     const router = useRouter();
     const [term,setTerm] = useState('');
     const { isCTO, permissions } = useAccess();
@@ -39,8 +40,8 @@ export default function Sidebar({ profile, email, onClose }: {
     }, [profile.uid, isExCore, isCTO, permissions]);
 
     const handleLogout = async () => {
-        await signOut();
-        router.push("/auth/login");
+        if (await signOut())
+            router.push("/auth/login");
     };
 
     return (
