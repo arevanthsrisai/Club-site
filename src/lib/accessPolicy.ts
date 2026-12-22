@@ -23,6 +23,8 @@ export function mayVisit(scope: AccountScope, path: string): boolean {
     return scope === 'admin';
 }
 
+export const SESSION_SECONDS = 8 * 3600;
+
 export function isRecent(authTime: number, seconds = 600) {
     const age = Date.now() / 1000 - authTime;
     return Number.isFinite(age) && age >= -30 && age <= seconds;
