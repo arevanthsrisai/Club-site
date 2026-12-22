@@ -188,8 +188,9 @@ test('feedback, invitations, users', async () => {
   await assertFails(getDoc(doc(fs('s2'), 'users/s1')));
   await assertFails(getDocs(collection(fs('s2'), 'users')));
   await assertSucceeds(getDoc(doc(fs('reader'), 'users/s1')));
-  await assertSucceeds(updateDoc(doc(fs('s2'), 'users/s2'), { displayName: 'S2' }));
-  await assertFails(deleteDoc(doc(fs('s2'), 'users/s2')));
+  const s2Db = env.authenticatedContext('s2', { email: 's2@av.students.amrita.edu', auth_time: Math.floor(Date.now() / 1000) }).firestore();
+  await assertSucceeds(updateDoc(doc(s2Db, 'users/s2'), { displayName: 'S2' }));
+  await assertFails(deleteDoc(doc(s2Db, 'users/s2')));
 });
 
 test('audit logs and messages', async () => {
@@ -312,10 +313,10 @@ for (const uid of ['suspended', 'suspended-cto', 'legacy-cto', 'expired', 'futur
 }
 
 test('no direct student identity or verification forgery', async () => {
-  const db = fs('student');
+  const db = env.authenticatedContext('student', { email: 'student@av.students.amrita.edu', auth_time: Math.floor(Date.now() / 1000) }).firestore();
   const me = doc(db, 'users/student');
-  const data = { uid: 'student', email: 'student@example.org', isVerified: false, createdAt: serverTimestamp() };
-  await assertFails(setDoc(me, { ...data, email: 'not-me@example.org' }));
+  const data = { uid: 'student', email: 'student@av.students.amrita.edu', isVerified: false, createdAt: serverTimestamp() };
+  await assertFails(setDoc(me, { ...data, email: 'not-me@av.students.amrita.edu' }));
   await assertFails(setDoc(me, { ...data, isVerified: true }));
   await assertFails(setDoc(me, { ...data, uid: 'cto' }));
   await assertFails(setDoc(me, { ...data, role: 'CTO' }));
@@ -326,6 +327,15 @@ test('no direct student identity or verification forgery', async () => {
   await assertFails(updateDoc(me, { displayName: { injected: true } }));
   await assertSucceeds(updateDoc(me, { displayName: 'Example', class: 'CS', section: 'A', mobile: '1234567890', dob: '2001-01-01' }));
   await assertFails(updateDoc(doc(fs('reader'), 'users/student'), { displayName: 'Not allowed' }));
+
+  // Personal emails and pending admin applicants cannot create student profiles.
+  const personal = env.authenticatedContext('personal-stu', { email: 'personal@gmail.com', email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).firestore();
+  await assertFails(setDoc(doc(personal, 'users/personal-stu'), { uid: 'personal-stu', email: 'personal@gmail.com', isVerified: false, createdAt: serverTimestamp() }));
+  const pendingCollege = env.authenticatedContext('pend-college', { email: 'pend.college@av.students.amrita.edu', email_verified: true, auth_time: Math.floor(Date.now() / 1000) }).firestore();
+  await assertSucceeds(setDoc(doc(pendingCollege, 'admins/pend-college'), { uid: 'pend-college', email: 'pend.college@av.students.amrita.edu', role: 'pending', createdAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(pendingCollege, 'users/pend-college'), { uid: 'pend-college', email: 'pend.college@av.students.amrita.edu', isVerified: false, createdAt: serverTimestamp() }));
+  // Existing student accounts cannot self-create an admin request on the same UID.
+  await assertFails(setDoc(doc(db, 'admins/student'), { uid: 'student', email: 'student@av.students.amrita.edu', role: 'pending', createdAt: serverTimestamp() }));
 });
 
 test('private by default: settings, attendance, messages and non-public files', async () => {
@@ -414,13 +424,13 @@ test('privileged Firebase access cannot outlive the eight-hour server login', as
 });
 
 test('student roll numbers and verification follow token identity, not arbitrary input', async () => {
-  const account = env.authenticatedContext('verified', { email: 'av.sc.abc123@example.org', email_verified: true });
+  const account = env.authenticatedContext('verified', { email: 'av.sc.abc123@av.students.amrita.edu', email_verified: true });
   const me = doc(account.firestore(), 'users/verified');
-  const profile = { uid: 'verified', email: 'av.sc.abc123@example.org', createdAt: serverTimestamp(), isVerified: true };
+  const profile = { uid: 'verified', email: 'av.sc.abc123@av.students.amrita.edu', createdAt: serverTimestamp(), isVerified: true };
   await assertFails(setDoc(me, { ...profile, rollNo: 'OTHER' }));
   await assertSucceeds(setDoc(me, { ...profile, rollNo: 'AV.SC.ABC123' }));
   await assertFails(updateDoc(me, { rollNo: 'OTHER' }));
-  await assertFails(updateDoc(me, { email: 'other@example.org' }));
+  await assertFails(updateDoc(me, { email: 'other@av.students.amrita.edu' }));
 });
 
 test('only scoped managers can see private settings, submissions and role-linked data', async () => {

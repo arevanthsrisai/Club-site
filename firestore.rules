@@ -58,6 +58,10 @@ service cloud.firestore {
         && email == request.auth.token.email.lower();
     }
 
+    function studentEmail(email) {
+      return tokenEmail(email) && email.matches('[^@ ]+@av\\.students\\.amrita\\.edu');
+    }
+
     function optionalString(data, key, maxLength) {
       let value = data.get(key, '');
       return value is string && value.size() <= maxLength;
@@ -88,14 +92,17 @@ service cloud.firestore {
     match /users/{uid} {
       allow get: if owner(uid) || can('students.view');
       allow list: if can('students.view');
-      allow create: if owner(uid) && !exists(/databases/$(database)/documents/_profileArchive/$(uid)) && request.resource.data.uid == uid
-        && tokenEmail(request.resource.data.email) && tokenVerification(request.resource.data)
+      allow create: if owner(uid) && !exists(/databases/$(database)/documents/_profileArchive/$(uid))
+        && !exists(/databases/$(database)/documents/admins/$(uid))
+        && request.resource.data.uid == uid
+        && studentEmail(request.resource.data.email) && tokenVerification(request.resource.data)
         && request.resource.data.createdAt == request.time && validStudent(request.resource.data)
         && request.resource.data.keys().hasOnly(['uid', 'email', 'isVerified', 'createdAt',
             'displayName', 'photoURL', 'rollNo', 'dob', 'class', 'section', 'mobile', 'hosteller']);
       // Staff corrections require the audited server API. A user cannot edit
       // their own identity, reset tenure, or claim unverified email ownership.
-      allow update: if owner(uid) && validStudent(request.resource.data)
+      allow update: if owner(uid) && !exists(/databases/$(database)/documents/admins/$(uid))
+        && studentEmail(request.auth.token.email.lower()) && validStudent(request.resource.data)
         && changed().hasOnly(['displayName', 'photoURL', 'rollNo', 'dob', 'class',
             'section', 'mobile', 'hosteller', 'isVerified'])
         && (!changed().hasAny(['isVerified']) || tokenVerification(request.resource.data));
@@ -137,7 +144,8 @@ service cloud.firestore {
       // roll numbers, account history or a list of signup requests.
       allow get: if owner(uid) || cto();
       allow list: if cto();
-      allow create: if owner(uid) && request.resource.data.role == 'pending'
+      allow create: if owner(uid) && !exists(/databases/$(database)/documents/users/$(uid))
+        && request.resource.data.role == 'pending'
         && request.resource.data.uid == uid && tokenEmail(request.resource.data.email)
         && request.resource.data.createdAt == request.time
         && request.resource.data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']);

@@ -50,7 +50,11 @@ export default function LoginPage() {
                 });
                 if (!response.ok) {
                     await auth.signOut();
-                    setError("Workspace sign-in failed. Use the official site address and complete any verification steps. If this continues, contact the club.");
+                    setError(
+                        response.status === 429
+                            ? "Too many sign-in attempts. Please wait a moment and try again."
+                            : "Admin sign-in could not be completed. Please verify your account status and try again, or contact the club."
+                    );
                     return;
                 }
                 const { destination } = await response.json();
@@ -117,7 +121,7 @@ export default function LoginPage() {
 
                 <div className="text-center mb-8">
                     <h1 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-white to-gray-400">Welcome Back</h1>
-                    <p className="text-gray-400 mt-2 text-sm">Sign in to continue to your profile or workspace.</p>
+                    <p className="text-gray-400 mt-2 text-sm">Sign in to continue to your ReLU account or admin dashboard.</p>
                 </div>
 
                 <form onSubmit={handleLogin} aria-busy={loading} className="space-y-6">
@@ -132,7 +136,7 @@ export default function LoginPage() {
                                 value={email}
                                 onChange={(e) => setEmail(e.target.value)}
                                 className="w-full bg-white/5 border border-white/10 rounded-xl py-3 pl-10 pr-4 text-white placeholder-gray-600 focus:outline-none focus:border-blue-500/50 focus:bg-white/10 transition-all font-mono text-sm"
-                                placeholder="u4.....@av.students.amrita.edu"
+                                placeholder="you@example.com"
                                 required
                             />
                         </div>
@@ -216,7 +220,7 @@ export default function LoginPage() {
                             Sign up here
                         </Link>
                     </p>
-                    <Link href="/auth/request" className="mt-3 inline-block text-sm text-blue-300 hover:underline">Request club team access</Link>
+                    <Link href="/auth/request" className="mt-3 inline-block text-sm text-blue-300 hover:underline">Request admin access</Link>
                 </div>}
             </div>
 

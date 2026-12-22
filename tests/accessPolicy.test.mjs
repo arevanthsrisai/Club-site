@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { workspacePath, canOpen, accountScope, mayVisit, isRecent } from '../src/lib/accessPolicy.ts';
+import { isAllowedRequestOrigin } from '../src/lib/origin.ts';
 import { checkRateLimit } from '../src/lib/rateLimit.ts';
 
 test('workflow grants do not implicitly allow edits, exports or maintenance', () => {
@@ -37,4 +38,33 @@ test('custom limits apply to form submissions even without a built-in default', 
     const limit = { max: 1, windowMs: 60_000 };
     assert.equal((await checkRateLimit('one','formSubmit',limit)).allowed,true);
     assert.equal((await checkRateLimit('one','formSubmit',limit)).allowed,false);
+});
+
+test('origin validation allows configured custom and Cloud Run origins while blocking cross-origin requests', () => {
+    const prevOrigin = process.env.APP_ORIGIN;
+    const prevAllowed = process.env.ALLOWED_ORIGINS;
+    try {
+        process.env.APP_ORIGIN = 'https://relu-website-service-asia-735268143198.asia-south1.run.app';
+        process.env.ALLOWED_ORIGINS = 'https://reluclub.cloud.run,https://relu-website-service-asia-7izwcfkkqq-el.a.run.app';
+
+        assert.equal(isAllowedRequestOrigin('https://reluclub.cloud.run', 'reluclub.cloud.run'), true);
+        assert.equal(isAllowedRequestOrigin('https://relu-website-service-asia-735268143198.asia-south1.run.app', 'relu-website-service-asia-735268143198.asia-south1.run.app'), true);
+        assert.equal(isAllowedRequestOrigin('https://reluclub.cloud.run', '0.0.0.0:8080', 'reluclub.cloud.run'), true);
+
+        // Cross-origin or untrusted origins must be rejected.
+        assert.equal(isAllowedRequestOrigin('https://evil.example', 'evil.example'), false);
+        assert.equal(isAllowedRequestOrigin('https://reluclub.cloud.run', 'relu-website-service-asia-735268143198.asia-south1.run.app'), false);
+        assert.equal(isAllowedRequestOrigin(null, 'reluclub.cloud.run'), false);
+
+        // Local loopback dev origin works when configured.
+        process.env.APP_ORIGIN = 'http://127.0.0.1:3422';
+        process.env.ALLOWED_ORIGINS = '';
+        assert.equal(isAllowedRequestOrigin('http://127.0.0.1:3422', '127.0.0.1:3422'), true);
+        assert.equal(isAllowedRequestOrigin('http://evil.example', 'evil.example'), false);
+    } finally {
+        if (prevOrigin === undefined) delete process.env.APP_ORIGIN;
+        else process.env.APP_ORIGIN = prevOrigin;
+        if (prevAllowed === undefined) delete process.env.ALLOWED_ORIGINS;
+        else process.env.ALLOWED_ORIGINS = prevAllowed;
+    }
 });

@@ -2,12 +2,8 @@ import { NextResponse } from 'next/server';
 import nodemailer from 'nodemailer';
 import { getAdminContext, unauthorized, forbidden } from '@/lib/serverAuthz';
 
-// Allowed recipient domains (prevents open relay abuse)
-const ALLOWED_RECIPIENT_DOMAINS = [
-    'av.students.amrita.edu',
-    'av.amrita.edu',
-    'gmail.com', // For reluavv@gmail.com notifications
-];
+// Validate recipient email format (CTO-only endpoint; supports personal and college emails)
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function escapeHtml(value: string) {
     return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -27,10 +23,10 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
         }
 
-        const recipientDomain = to.split('@')[1]?.toLowerCase();
-        if (!recipientDomain || !ALLOWED_RECIPIENT_DOMAINS.includes(recipientDomain)) {
+        const recipient = to.trim().toLowerCase();
+        if (recipient.length > 254 || /[\r\n]/.test(recipient) || !EMAIL_REGEX.test(recipient)) {
             return NextResponse.json(
-                { error: `Emails can only be sent to: ${ALLOWED_RECIPIENT_DOMAINS.join(', ')}` },
+                { error: 'Valid recipient email address is required' },
                 { status: 400 }
             );
         }
@@ -49,7 +45,7 @@ export async function POST(request: Request) {
 
         const info = await transporter.sendMail({
             from: `"ReLU - AI&ML Club" <${process.env.EMAIL_USER}>`,
-            to,
+            to: recipient,
             subject,
             text,
             html: escapeHtml(text).replace(/\n/g, '<br>'),

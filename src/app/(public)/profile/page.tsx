@@ -94,6 +94,11 @@ function ProfileContent() {
                     setIsEditing(true);
                 }
             } else {
+                const { getAdminProfile } = await import("@/services/admin");
+                if (await getAdminProfile(user.uid)) {
+                    router.replace("/auth/request");
+                    return;
+                }
                 // No profile yet? Should have been created at signup, but just in case
                 setIsEditing(true);
             }

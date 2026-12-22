@@ -83,7 +83,7 @@ function AccountMenu({ uid, initial, staff }: { uid: string; initial: string; st
                 {staff && access === "login" && <Link href="/auth/login">Sign in again</Link>}
                 {staff && (access === "admin" || access === "member") && (
                     <a href="/api/session"><LayoutDashboard size={17} aria-hidden="true" />
-                        {access === "admin" ? "Manage Club" : "My workspace"}
+                        {access === "admin" ? "Manage Club" : "Account Status"}
                     </a>
                 )}
                 <button type="button" onClick={async () => {

@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 // for scripts. 'strict-dynamic' lets those scripts load Firebase's Google scripts.
 import { preview, previewAllows } from './lib/preview';
 import { workspacePath, canOpen } from './lib/accessPolicy';
+import { isAllowedRequestOrigin } from './lib/origin';
 
 const hidden = () => new NextResponse('Not Found', { status: 404, headers: {
     'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow',
@@ -22,8 +23,7 @@ export async function proxy(request: NextRequest) {
     }
     if (path.startsWith('/api/')) {
         if (!['GET', 'HEAD'].includes(request.method)) {
-            if (origin && origin !== (process.env.APP_ORIGIN || `https://${request.headers.get('host')}`)
-                && !(origin === `http://${request.headers.get('host')}` && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) {
+            if (origin && !isAllowedRequestOrigin(origin, request.headers.get('host'), request.headers.get('x-forwarded-host'))) {
                 return new NextResponse(null, { status: 403 });
             }
             if (request.headers.get('sec-fetch-site') === 'cross-site') return new NextResponse(null, { status: 403 });
@@ -55,7 +55,7 @@ export async function proxy(request: NextRequest) {
         "font-src 'self'",
         "worker-src 'self' blob:",
         "media-src 'self' blob:",
-        "img-src 'self' data: blob: https://relu-website-service-asia-735268143198.asia-south1.run.app https://relu-website-service-asia-7izwcfkkqq-el.a.run.app https://firebasestorage.googleapis.com https://lh3.googleusercontent.com https://images.unsplash.com https://www.google-analytics.com https://www.googletagmanager.com",
+        "img-src 'self' data: blob: https://reluclub.cloud.run https://relu-website-service-asia-735268143198.asia-south1.run.app https://relu-website-service-asia-7izwcfkkqq-el.a.run.app https://firebasestorage.googleapis.com https://lh3.googleusercontent.com https://images.unsplash.com https://www.google-analytics.com https://www.googletagmanager.com",
         preview ? [
             "connect-src 'self' ws://localhost:3425",
             'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword',

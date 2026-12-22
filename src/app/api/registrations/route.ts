@@ -38,9 +38,17 @@ function rating(value: unknown): number {
 }
 
 async function getProfile(uid: string) {
-    const snap = await db().collection('users').doc(uid).get();
+    const [snap, adminSnap] = await Promise.all([
+        db().collection('users').doc(uid).get(),
+        db().collection('admins').doc(uid).get(),
+    ]);
+    if (adminSnap.exists) throw new ApiError('Admin and applicant accounts cannot register as students.', 403);
     if (!snap.exists) throw new ApiError('Complete your profile first.');
-    return snap.data()!;
+    const data = snap.data()!;
+    if (typeof data.email !== 'string' || !data.email.toLowerCase().endsWith('@av.students.amrita.edu')) {
+        throw new ApiError('A verified college student email is required.', 403);
+    }
+    return data;
 }
 
 async function getEvent(eventId: string) {
@@ -67,8 +75,12 @@ type Row = { ref: DocumentReference; data: DocumentData };
 function includesUser(row: Row, uid: string) {
     return row.data.userId === uid || row.data.participantIds?.includes(uid);
 }
-function eligible(event: DocumentData, profile?: DocumentData) {
+function eligible(event: DocumentData, profile?: DocumentData, hasAdminRecord = false) {
+    if (hasAdminRecord) throw new ApiError('Admin and applicant accounts cannot register as students.', 403);
     if (!profile?.rollNo || !profile.mobile || !profile.class) throw new ApiError('A complete student profile is required.');
+    if (typeof profile.email !== 'string' || !profile.email.toLowerCase().endsWith('@av.students.amrita.edu')) {
+        throw new ApiError('A verified college student email is required.', 403);
+    }
     if (event.requireVerified && profile.isVerified !== true) throw new ApiError('A verified profile is required.', 403);
     if (event.eligibleClasses?.length && !event.eligibleClasses.includes(String(profile.class).trim().toUpperCase())) {
         throw new ApiError('Class not eligible for this event.', 403);
@@ -113,7 +125,11 @@ async function roster<T>(eventId: string, change: (tx: Transaction, event: Docum
 async function register(uid: string, body: Body) {
     const eventId = text(body,'eventId');
     return roster(eventId, async (tx,event,rows) => {
-        const profile = eligible(event, (await tx.get(db().collection('users').doc(uid))).data());
+        const [userSnap, adminSnap] = await Promise.all([
+            tx.get(db().collection('users').doc(uid)),
+            tx.get(db().collection('admins').doc(uid)),
+        ]);
+        const profile = eligible(event, userSnap.data(), adminSnap.exists);
         if (rows.some(r => includesUser(r,uid))) throw new ApiError('You are already registered for this event.');
         const ref = db().collection('registrations').doc(`${eventId}_${uid}`);
         const entry: DocumentData = {
@@ -176,8 +192,14 @@ async function send(uid: string, body: Body, request: boolean) {
         if (open.length >= event.maxTeamSize * 2) throw new ApiError('Resolve existing invitations first.');
         const ref = db().collection('invitations').doc(request ? `${eventId}_${uid}_req_${registrationId}` : `${eventId}_${studentId}`);
         if ((await tx.get(ref)).exists) throw new ApiError('This student already has an invitation.');
-        const sender = eligible(event,(await tx.get(db().collection('users').doc(uid))).data());
-        const target = eligible(event,(await tx.get(db().collection('users').doc(targetUserId))).data());
+        const [senderUser, senderAdmin, targetUser, targetAdmin] = await Promise.all([
+            tx.get(db().collection('users').doc(uid)),
+            tx.get(db().collection('admins').doc(uid)),
+            tx.get(db().collection('users').doc(targetUserId)),
+            tx.get(db().collection('admins').doc(targetUserId)),
+        ]);
+        const sender = eligible(event, senderUser.data(), senderAdmin.exists);
+        const target = eligible(event, targetUser.data(), targetAdmin.exists);
         tx.create(ref,{id:ref.id,eventId,eventTitle:event.title,teamName:team.teamName,registrationId,
             senderId:uid,senderName:sender.displayName || 'Student',targetUserId,targetName:target.displayName || 'Student',
             targetRollNo:target.rollNo,type:request?'request':'invite',status:'pending',createdAt:Timestamp.now()});
@@ -206,7 +228,11 @@ async function respond(uid: string, body: Body) {
         }
         if (body.response !== 'accepted') throw new ApiError('Invalid response.');
         if (rows.some(r => includesUser(r,memberId))) throw new ApiError('Already registered for this event.');
-        const profile = eligible(event,(await tx.get(db().collection('users').doc(memberId))).data());
+        const [memberUser, memberAdmin] = await Promise.all([
+            tx.get(db().collection('users').doc(memberId)),
+            tx.get(db().collection('admins').doc(memberId)),
+        ]);
+        const profile = eligible(event, memberUser.data(), memberAdmin.exists);
         const participantIds = [...team.data.participantIds, memberId];
         if (participantIds.length > (event.maxTeamSize || 1) || team.data.status === 'cancelled') throw new ApiError('Team unavailable or full.');
         const update = {...placement(event,participantIds.length),participantIds,

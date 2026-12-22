@@ -82,3 +82,26 @@ describe('photo URL boundary', () => {
         assert.strictEqual(safeHttpUrl('data:text/html,x'), null);
     });
 });
+
+describe('authentication flows allow personal and college emails for admins while preserving student college verification', () => {
+    const loginPage = read('./src/app/(public)/auth/login/page.tsx');
+    const signupPage = read('./src/app/(public)/auth/signup/page.tsx');
+    const requestPage = read('./src/app/(public)/auth/request/page.tsx');
+    const rules = read('./firestore.rules');
+    const registrationsRoute = read('./src/app/api/registrations/route.ts');
+
+    test('login and admin request pages allow personal and college emails without Workspace restrictions', () => {
+        assert.ok(!loginPage.includes('Workspace sign-in failed'), 'misleading Workspace error removed');
+        assert.ok(!requestPage.includes('Only @av.students.amrita.edu'), 'no college domain restriction on admin request');
+        assert.ok(requestPage.includes('Pending CTO Approval'), 'pending applicants can view request status');
+    });
+
+    test('student registration and backend enforcement preserve mandatory college email verification', () => {
+        assert.ok(signupPage.includes('Only @av.students.amrita.edu emails are allowed.'), 'student signup preserves college domain check');
+        assert.ok(rules.includes('function studentEmail(email)'), 'Firestore rules enforce student college domain');
+        assert.ok(rules.includes('!exists(/databases/$(database)/documents/admins/$(uid))'), 'admin applicants cannot create student profiles');
+        assert.ok(rules.includes('!exists(/databases/$(database)/documents/users/$(uid))'), 'student accounts cannot self-create admin requests');
+        assert.ok(registrationsRoute.includes("endsWith('@av.students.amrita.edu')"), 'registrations API enforces college student email');
+        assert.ok(registrationsRoute.includes('if (adminSnap.exists)'), 'registrations API blocks admin/applicant accounts from student registration');
+    });
+});
