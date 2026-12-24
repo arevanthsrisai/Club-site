@@ -139,6 +139,16 @@ export async function replaceStashImage(
     };
 }
 
+export async function retryStashReplacementCleanup(assetId: string): Promise<string> {
+    const token = await authOrThrow();
+    const res = await fetch(`/api/admin/images/${encodeURIComponent(assetId)}/replace`, {
+        method: "PATCH", headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = parseJson(await res.text());
+    if (!res.ok || json.ok !== true) throw new Error(typeof json.error === "string" ? json.error : "Cleanup could not be confirmed.");
+    return typeof json.message === "string" ? json.message : "Replacement cleanup finished.";
+}
+
 /** Deletes an unreferenced asset. Throws AssetInUseError when it is in use. */
 export async function deleteStashImage(assetId: string): Promise<{ storageDeleted: boolean; message: string }> {
     const token = await authOrThrow();

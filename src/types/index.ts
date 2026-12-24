@@ -231,6 +231,8 @@ export interface StoredImage {
     revision?: number;
     /** Storage cleanup is in progress or awaiting a retry. Do not reuse this asset. */
     deleting?: boolean;
+    /** The server also records the owned keys needed to resume the operation. */
+    replacement?: { phase: "uploading" | "cleanup" };
     createdAt: any;
     updatedAt?: any;
 }

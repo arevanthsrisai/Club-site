@@ -49,7 +49,9 @@ export async function DELETE(request: Request, context: RouteContext) {
         key?: string | null;
         provider?: string;
         deleting?: boolean;
+        replacement?: unknown;
     };
+    if (asset.replacement) return NextResponse.json({ error: "Finish replacement cleanup before deleting this image." }, { status: 409 });
 
     // A B2 import can be owned by a different module; remove the index only.
     const ownedKey = asset.key?.startsWith(`${IMAGE_STASH_NAMESPACE}/`) ? asset.key : null;

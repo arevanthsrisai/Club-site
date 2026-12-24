@@ -26,6 +26,8 @@ try {
         const filename = `Dialog QA ${width}-${run}.png`;
         const ref = db.doc(`image_assets/${id}`);
         await ref.create({ filename, url: `/api/images/${id}`, key: null, provider: 'external', externalUrl: 'https://example.org/photo.png', createdAt: Timestamp.now() });
+        // A committed replacement of an externally owned image has nothing to delete in B2.
+        await ref.update({replacement:{phase:'cleanup', keys:[], rollback:false, preserved:true}});
         const formId = randomUUID();
         const title = `Typed confirmation ${width}-${run}`;
         await db.doc(`forms/${formId}`).create({ title, description: '', kind: 'survey', status: 'draft', submissionCount: 1, updatedAt: Timestamp.now(), fields: [] });
@@ -44,6 +46,13 @@ try {
         const base = page.url().replace(/\/$/, '');
         await page.goto(`${base}/image-stash`);
         const trigger = page.getByRole('button', { name: `Delete ${filename}`, exact: true });
+        const cleanup = trigger.locator('xpath=ancestor::li[1]').getByRole('button', {name:'Retry cleanup', exact:true});
+        await cleanup.waitFor();
+        assert.equal(await trigger.isEnabled(), false);
+        const cleaned = page.waitForResponse(res => res.url().endsWith(`/api/admin/images/${id}/replace`) && res.request().method() === 'PATCH');
+        await cleanup.click();
+        assert.equal((await cleaned).status(), 200);
+        assert.equal((await ref.get()).get('replacement'), undefined);
         await trigger.click();
         const dialog = page.getByRole('dialog', { name: 'Delete image', exact: true });
         await dialog.waitFor();

@@ -20,7 +20,7 @@ const mocks = new Map([
     `],
     ["@/lib/objectStorage", `
         export * from "${storageUrl}";
-        export const getStorageConfig = () => ({bucketName: 'offline'});
+        export const getStorageConfig = () => ({bucketName: 'offline', endpoint: 'https://s3.test.backblazeb2.com'});
     `],
     ["@/lib/serverAuth", "export const verifyAuthToken = async () => globalThis.mediaTest.ctx;"],
     ["@/lib/serverAuthz", `
@@ -50,6 +50,8 @@ test.beforeEach(() => {
     delete offline.videoResult;
     delete offline.authorization;
     delete offline.references;
+    delete offline.replacementRef;
+    delete offline.sharedKey;
     offline.stashOps = [];
     offline.ctx = {uid: "member-1",  isAdmin: true, permissions: ["gallery.manage"] };
     offline.send = async cmd => { calls.push(cmd.input); return {}; };
@@ -193,7 +195,7 @@ mocks.set("@/lib/videoCompress", `
 `);
 mocks.set("@/lib/firebaseAdmin", `
     export const getAdminFirestore = () => ({collection: () => ({
-        doc: () => ({
+        doc: () => globalThis.mediaTest.replacementRef ?? ({
             get: async () => ({exists: true, updateTime: 'fixture-revision', data: () => globalThis.mediaTest.asset}),
             update: async (data, precondition) => { globalThis.mediaTest.stashOps.push(['update', data, precondition]); return {writeTime: 'deleting-revision'}; },
             delete: async precondition => { globalThis.mediaTest.stashOps.push(['delete', precondition]); },
@@ -204,6 +206,7 @@ mocks.set("@/lib/firebaseAdmin", `
 `);
 mocks.set("@/lib/imageReferences", `
     export const findImageReferences = async () => globalThis.mediaTest.references ?? [];
+    export const hasRawImageReference = async key => globalThis.mediaTest.sharedKey === key;
     export const describeReferences = () => 'This image has a reference.';
 `);
 const { POST: upload } = await import("../src/app/api/media/upload/route.ts");
@@ -322,7 +325,7 @@ test("friendly URLs preserve short-lived images and external redirects but rejec
 
 const { POST: backfill } = await import("../src/app/api/gallery/backfill-thumbnails/route.ts");
 const { POST: importImages } = await import("../src/app/api/admin/images/import/route.ts");
-const { POST: replaceImage } = await import("../src/app/api/admin/images/[id]/replace/route.ts");
+const { POST: replaceImage, PATCH: retryReplacement } = await import("../src/app/api/admin/images/[id]/replace/route.ts");
 const { DELETE: deleteStash } = await import("../src/app/api/admin/images/[id]/route.ts");
 
 test("stash deletion challenges stale authentication and protects referenced images", async () => {
@@ -380,11 +383,152 @@ test("image import relies on effective permissions, not a stale CTO flag", async
 });
 
 test("stash replacement never discloses internal provider errors", async () => {
-    offline.asset = {key};
+    replacementFixture();
     offline.send = async () => { throw new Error("internal details"); };
     const res = await replaceImage(form(png), {params: Promise.resolve({id: "asset-123"})});
-    assert.equal(res.status, 500);
-    assert.doesNotMatch(await res.text(), /internal details/);
+    assert.equal(res.status, 503);
+    const body = await res.json();
+    assert.equal(body.code, 'ReplacementCleanupPending');
+    assert.doesNotMatch(body.error, /internal details/);
+});
+
+const { FieldValue } = await import('firebase-admin/firestore');
+const oldPrefix = 'image-stash/550e8400-e29b-41d4-a716-446655440000-';
+const oldImage = oldPrefix + 'photo.png';
+const oldVariant = oldPrefix + 'photo-thumb.webp';
+const replaceContext = () => ({params:Promise.resolve({id:'asset-123'})});
+const replace = (bytes = png) => replaceImage(form(bytes), replaceContext());
+const retry = () => retryReplacement(new Request('https://club.test/api/admin/images/asset-123/replace', {method:'PATCH'}), replaceContext());
+
+function replacementFixture(fields = {}) {
+    let revision = 0;
+    const asset = {key:oldImage, url:'/api/images/asset-123', thumbnailKey:oldVariant, ...fields};
+    const versions = new Map([[oldImage,['v1','v2','hide']], [oldVariant,['thumb']], [oldImage+'-unrelated',['keep']]]);
+    const failure = {};
+    const ref = offline.replacementRef = {
+        async get() {
+            const state = {...asset};
+            return {id:'asset-123', exists:true, updateTime:String(revision), ref, data:() => state, get:field => state[field]};
+        },
+        async update(patch, {lastUpdateTime}) {
+            assert.equal(lastUpdateTime,String(revision));
+            if (patch.key && failure.swap) throw new Error('commit failed');
+            for (const [field, value] of Object.entries(patch)) {
+                if (value?.isEqual?.(FieldValue.delete())) delete asset[field];
+                else asset[field] = value;
+            }
+            revision++;
+            if (patch.key && failure.reply) throw new Error('commit reply lost');
+            return {writeTime:String(revision)};
+        },
+    };
+    offline.send = async ({input}) => {
+        calls.push(input);
+        if (input.Body) {
+            assert.equal(asset.replacement.key,input.Key,'reserve the storage key before writing');
+            versions.set(input.Key,['stage']);
+            if (failure.upload) throw new Error('PUT reply lost');
+        } else if (input.Prefix) {
+            const matches = [...versions].filter(([key]) => key.startsWith(input.Prefix))
+                .flatMap(([key,ids]) => ids.map(VersionId => ({Key:key,VersionId})));
+            return {Versions:matches.filter(v => v.VersionId !== 'hide'), DeleteMarkers:matches.filter(v => v.VersionId === 'hide')};
+        } else {
+            assert.ok(input.VersionId,'deletion must name a version');
+            assert.notEqual(input.Key,asset.key,'never remove the active bytes');
+            if (failure.delete) throw new Error('cleanup failed');
+            if (!failure.stillListed) versions.set(input.Key,versions.get(input.Key).filter(id => id !== input.VersionId));
+        }
+        return {};
+    };
+    return {asset,versions,failure};
+}
+
+test('replacement keeps the stable URL and verifies removal of old versions, markers and owned variants', async () => {
+    const {asset,versions} = replacementFixture();
+    const result = await replace();
+    assert.equal(result.status,200);
+    assert.equal((await result.json()).asset.url,'/api/images/asset-123');
+    assert.equal(asset.replacement,undefined);
+    assert.equal(asset.thumbnailKey,undefined);
+    assert.deepEqual(versions.get(asset.key),['stage']);
+    assert.deepEqual(versions.get(oldImage),[]);
+    assert.deepEqual(versions.get(oldVariant),[]);
+    assert.deepEqual(versions.get(oldImage+'-unrelated'),['keep']);
+    for (const key of [oldImage,oldVariant]) assert.equal(calls.filter(c => c.Prefix === key).length,2);
+});
+
+test('shared variants and imports owned by another module keep their original bytes', async () => {
+    let state = replacementFixture();
+    offline.sharedKey = oldVariant;
+    assert.match((await (await replace()).json()).message,/retained/);
+    assert.deepEqual(state.versions.get(oldImage),['v1','v2','hide']);
+    assert.deepEqual(state.versions.get(oldVariant),['thumb']);
+    state = replacementFixture({key:'gallery/event/original.png', source:'imported'});
+    state.versions.set(state.asset.key,['original']);
+    assert.equal((await replace()).status,200);
+    assert.deepEqual(state.versions.get('gallery/event/original.png'),['original']);
+    assert.equal(state.asset.source,'upload');
+});
+
+test('storage still listing obsolete versions prevents success and retry does not upload again', async () => {
+    const {asset,failure,versions} = replacementFixture();
+    failure.stillListed = true;
+    assert.equal((await replace()).status,503);
+    assert.equal(asset.replacement.phase,'cleanup');
+    assert.notEqual(asset.key,oldImage);
+    assert.equal((await replace()).status,409);
+    failure.stillListed = false;
+    assert.equal((await retry()).status,200);
+    assert.equal(asset.replacement,undefined);
+    assert.deepEqual(versions.get(oldImage),[]);
+    assert.equal(calls.filter(c => c.Body).length,1);
+});
+
+test('failed metadata swap rolls back the staged file and never removes the original', async () => {
+    const {asset,failure,versions} = replacementFixture();
+    failure.swap = true;
+    assert.equal((await replace()).status,500);
+    assert.deepEqual(versions.get(calls.find(c => c.Body).Key),[]);
+    assert.equal(asset.replacement,undefined);
+    assert.equal(asset.key,oldImage);
+    assert.deepEqual(versions.get(oldImage),['v1','v2','hide']);
+});
+
+test('lost upload reply and failed rollback remain recoverable without overwriting the original', async () => {
+    const {asset,failure,versions} = replacementFixture();
+    failure.upload = failure.delete = true;
+    assert.equal((await replace()).status,503);
+    assert.equal(asset.key,oldImage);
+    assert.equal(asset.replacement.phase,'uploading');
+    assert.equal((await retry()).status,409);
+    assert.equal(calls.length,1,'do not list or delete while a PUT may still be in flight');
+    asset.replacement.startedAt -= 11 * 60_000;
+    assert.equal((await retry()).status,503);
+    assert.equal(asset.replacement.rollback,true);
+    const [staged] = asset.replacement.keys;
+    failure.delete = false;
+    assert.equal((await retry()).status,200);
+    assert.deepEqual(versions.get(staged),[]);
+    assert.equal(asset.replacement,undefined);
+});
+
+test('lost Firestore success reply does not roll back committed bytes', async () => {
+    const {asset,failure,versions} = replacementFixture();
+    failure.reply = true;
+    assert.equal((await replace()).status,200);
+    assert.deepEqual(versions.get(asset.key),['stage']);
+    assert.deepEqual(versions.get(oldImage),[]);
+});
+
+test('replacement and retry require gallery access; invalid bytes never reserve storage', async () => {
+    const {asset} = replacementFixture();
+    offline.ctx.permissions = ['alumni.manage'];
+    assert.equal((await replace()).status,403);
+    assert.equal((await retry()).status,403);
+    offline.ctx.permissions = ['gallery.manage'];
+    assert.equal((await replace(Buffer.from('not an image'))).status,400);
+    assert.equal(asset.replacement,undefined);
+    assert.deepEqual(calls,[]);
 });
 
 test("a failed transcode still stores original video and returns an honest, sanitized partial result", async () => {
