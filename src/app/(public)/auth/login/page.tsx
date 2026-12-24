@@ -220,7 +220,6 @@ export default function LoginPage() {
                             Sign up here
                         </Link>
                     </p>
-                    <Link href="/auth/request" className="mt-3 inline-block text-sm text-blue-300 hover:underline">Request admin access</Link>
                 </div>}
             </div>
 
