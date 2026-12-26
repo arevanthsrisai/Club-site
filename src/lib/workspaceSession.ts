@@ -3,8 +3,9 @@ import { resolveAccount } from './serverAuthz';
 import { isRecent, SESSION_SECONDS } from './accessPolicy';
 
 export const SESSION_COOKIE = process.env.NEXT_PUBLIC_RELU_PREVIEW === 'readonly'
-    ? '__Host-relu-preview' : '__Host-relu-session';
+    ? '__Host-relu-preview' : '__session';
 export { SESSION_SECONDS };
+
 
 export async function sessionAccount(cookie?: string) {
     if (!cookie || cookie.length > 8192) return null;
