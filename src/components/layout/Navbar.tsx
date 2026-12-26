@@ -12,6 +12,7 @@ import { db } from "@/lib/firebase";
 import { doc, onSnapshot } from "firebase/firestore";
 import { Book, Bot, ChevronDown, Code, GraduationCap, History, Home, Mail, Menu, Megaphone, Users, X } from "lucide-react";
 import Modal from "@/components/ui/Modal";
+import SeaOfSorrow from "@/components/layout/SeaOfSorrow";
 
 const NotificationBell = dynamic(() => import("@/components/public/NotificationBell"));
 const links = [
@@ -181,7 +182,10 @@ export default function Navbar() {
                         <AccountMenu key={`${pathname}:${user.uid}`} uid={user.uid} staff={profile?.uid === user.uid}
                             initial={user.email?.charAt(0).toUpperCase() || "U"} />
                     ) : (
-                        <Link href="/auth/login" className="inline-flex min-h-11 items-center rounded-full bg-white px-4 text-sm font-bold text-slate-950 transition-colors hover:bg-blue-100 sm:px-6">Sign In</Link>
+                        <div className="relative">
+                            <Link href="/auth/login" className="inline-flex min-h-11 items-center rounded-full bg-white px-4 text-sm font-bold text-slate-950 transition-colors hover:bg-blue-100 sm:px-6">Sign In</Link>
+                            <SeaOfSorrow />
+                        </div>
                     )}
                     <button
                         type="button"
