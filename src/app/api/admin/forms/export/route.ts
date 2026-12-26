@@ -151,7 +151,7 @@ export async function POST(request: NextRequest) {
             headers: {
                 "Content-Type": contentType,
                 "Content-Disposition": `attachment; filename="${filename}"`,
-                "Cache-Control": "no-store",
+                "Cache-Control": "private, no-store",
             },
         });
     } catch (err) {

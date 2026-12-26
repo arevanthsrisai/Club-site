@@ -15,7 +15,7 @@ import Link from "@/components/admin/Workspace";
 import { EX_CORE_ROLE } from "@/lib/roles";
 import PageHeader from "@/components/ui/PageHeader";
 import { auth } from "@/lib/firebase"; // Direct auth import needed for re-auth if not fully exposed in lib/auth
-import Image from "next/image";
+import Image from "@/components/ui/DeliveryImage";
 
 /**
  * Roll number format for admins: AV.<2 letters>.U4<3 letters><5 digits>

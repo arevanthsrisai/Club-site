@@ -1,16 +1,17 @@
 
 import { NextResponse } from 'next/server';
+import { canShareDelivery, DELIVERY_VARY, privateHeaders, PRIVATE_NO_STORE, PUBLIC_AVATARS } from '@/lib/cachePolicy';
 import fs from 'fs';
 import path from 'path';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(request: Request) {
     try {
         const avatarsDir = path.join(process.cwd(), 'public', 'avatars');
 
         if (!fs.existsSync(avatarsDir)) {
-            return NextResponse.json({}, { status: 200 });
+            return NextResponse.json({}, { headers: privateHeaders });
         }
 
         const categories = fs.readdirSync(avatarsDir, { withFileTypes: true })
@@ -29,9 +30,13 @@ export async function GET() {
             }
         });
 
-        return NextResponse.json(avatarMap);
+        return NextResponse.json(avatarMap, { headers: {
+            'Cache-Control': canShareDelivery(request) && !new URL(request.url).search && Object.keys(avatarMap).length
+                ? PUBLIC_AVATARS : PRIVATE_NO_STORE,
+            Vary: DELIVERY_VARY,
+        } });
     } catch (error) {
         console.error('Error loading avatars:', error);
-        return NextResponse.json({ error: 'Failed to load avatars' }, { status: 500 });
+        return NextResponse.json({ error: 'Failed to load avatars' }, { status: 500, headers: privateHeaders });
     }
 }

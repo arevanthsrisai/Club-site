@@ -5,7 +5,7 @@ import { getEvents } from "@/lib/api";
 import { Event } from "@/types";
 import { Calendar, Image as ImageIcon, ArrowRight, Loader2 } from "lucide-react";
 import Link from "@/components/admin/Workspace";
-import Image from "next/image";
+import Image from "@/components/ui/DeliveryImage";
 import PageHeader from "@/components/ui/PageHeader";
 
 export default function AdminGalleryDashboard() {

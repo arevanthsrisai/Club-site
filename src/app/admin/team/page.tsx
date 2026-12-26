@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { AdminProfile, subscribeToAllAdmins, subscribeToRoles } from "@/lib/api";
 import { ClubRole, roleLabel, withBuiltIns, sortMembersByRole, EX_CORE_ROLE } from "@/lib/roles";
 import { Users, ChevronRight } from "lucide-react";
-import Image from "next/image";
+import Image from "@/components/ui/DeliveryImage";
 import PageHeader from "@/components/ui/PageHeader";
 import MemberModal, { RoleIcon } from "@/components/public/MemberModal";
 

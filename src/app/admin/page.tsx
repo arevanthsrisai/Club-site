@@ -20,7 +20,7 @@ import {
 } from "@/lib/api";
 import type { AdminProfile } from "@/types";
 import type { ContactMessage, Event, PendingRegistration, Resource } from "@/types";
-import Image from "next/image";
+import Image from "@/components/ui/DeliveryImage";
 import { Cake, CheckCircle, Loader2, Mail } from "lucide-react";
 import {
     attentionItems,

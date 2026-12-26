@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import Image from "@/components/ui/DeliveryImage";
 import { useState } from "react";
 import { galleryPhoto, localMediaKey, mediaUrl } from "@/lib/mediaVariants";
 import GalleryPhoto, { type PhotoProps } from "./GalleryPhoto";

@@ -6,7 +6,7 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import Modal from "@/components/ui/Modal";
-import Image from "next/image";
+import Image from "@/components/ui/DeliveryImage";
 import { ArrowUpRight, Calendar, Clock, MapPin, ExternalLink, X, Check, AlertCircle, Loader2, MessageSquare, CheckCircle, Star, Users, Search, Trash2 } from "lucide-react";
 import { Event } from "@/types";
 import { useAuth } from "@/lib/auth";

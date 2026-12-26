@@ -18,8 +18,8 @@ export { validateKeyImpl as validateKey };
  *
  * B2 buckets are private: gallery media is delivered through the same-origin
  * server route /api/gallery/media (see route), which reads the object with the
- * server-side client and attaches proper cache/content-type headers. Object
- * keys are uuid-unique so "immutable" browser caching is always safe.
+ * server-side client and attaches delivery headers. Unique object keys do
+ * not establish publication or shared-cache eligibility.
  */
 
 export type StorageProvider = "b2";
@@ -122,7 +122,7 @@ export async function uploadObject(config: StorageConfig, key: string, body: Buf
         Key: key,
         Body: body,
         ContentType: contentType,
-        CacheControl: "public, max-age=31536000, immutable",
+        CacheControl: "private, no-store", // Publication is decided at delivery, not upload.
     }), { abortSignal });
     // Private-bucket delivery (B2): served through the same-origin media route,
     // which validates the key and streams the object with correct headers.
