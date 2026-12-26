@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import Image from "next/image";
+import Image from "@/components/ui/DeliveryImage";
 import { X, Loader2, Check } from "lucide-react";
 
 interface AvatarSelectorProps {

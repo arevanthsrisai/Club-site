@@ -1,3 +1,16 @@
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+const bundled = ['images', 'avatars'].flatMap(dir => {
+    const root = join(import.meta.dirname, 'public', dir);
+    return readdirSync(root, { recursive: true, withFileTypes: true })
+        .filter(entry => entry.isFile())
+        .map(entry => `/${dir}/${join(entry.parentPath, entry.name).slice(root.length + 1).replaceAll('\\', '/')}`)
+        .filter(path => /^\/(?:images|avatars)\/(?:[\w-]+\/)*[\w.-]+$/.test(path));
+});
+// Next.js App Router metadata images (no favicon.ico is shipped).
+const icons = ['/icon.png', '/apple-icon.png'].filter(path => existsSync(join(import.meta.dirname, 'src/app', path)));
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
     output: "standalone",
@@ -22,39 +35,13 @@ const nextConfig = {
     images: {
         formats: ['image/avif', 'image/webp'],
         maximumRedirects: 0,
-        remotePatterns: [
-            {
-                protocol: 'https',
-                hostname: 'firebasestorage.googleapis.com',
-            },
-            {
-                protocol: 'https',
-                hostname: 'images.unsplash.com',
-            },
-            {
-                protocol: 'https',
-                hostname: 'lh3.googleusercontent.com',
-            },
-        ],
-        // Allow local /api/gallery/media endpoint with key query parameter
-        // for serving gallery/profile images from private B2 bucket.
-        // Path must match exactly; query string must include 'key'.
-        // Allow local public images (from /public/images, /public/avatars)
-        localPatterns: [
-            {
-                pathname: '/api/gallery/media',
-            },
-            // Stable Image Stash delivery URL (/api/images/{assetId}).
-            {
-                pathname: '/api/images/**',
-            },
-            {
-                pathname: '/images/**',
-            },
-            {
-                pathname: '/avatars/**',
-            },
-        ],
+        remotePatterns: [],
+        // Next caps localPatterns at 25 entries; a glob alternation preserves
+        // exact file matching without letting a prefix authorize a new route.
+        localPatterns: ['images', 'avatars'].flatMap(dir => {
+            const files = bundled.filter(path => path.startsWith(`/${dir}/`) && /\.(?:avif|gif|jpe?g|png|webp)$/i.test(path));
+            return files.length ? [{ pathname: files.length === 1 ? files[0] : `{${files.join(',')}}`, search: '' }] : [];
+        }),
     },
     async headers() {
         return [
@@ -92,7 +79,22 @@ const nextConfig = {
                     // Vercel only hosts the staging copy; keep it out of search results.
                     ...(process.env.VERCEL ? [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] : []),
                 ]
-            }
+            },
+            // Next sets its own Cache-Control on successful bundled optimizations.
+            // Rejected optimizer inputs must not inherit Firebase's default error TTL.
+            { source: '/_next/image', headers: [{ key: 'Cache-Control', value: 'private, no-store' }] },
+            // Match the actual shipped files, not missing lookalike URLs or routes.
+            ...['/images/:path*', '/avatars/:path*', ...icons].map(source => ({
+                source, headers: [{ key: 'Cache-Control', value: 'private, no-store' }],
+            })),
+            ...[...bundled, ...icons].map(source => ({
+                source,
+                missing: ['range', 'if-match', 'if-unmodified-since'].map(key => ({ type: 'header', key })),
+                headers: [
+                    { key: 'Cache-Control', value: 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800' },
+                    { key: 'Vary', value: 'Range, If-Match, If-Unmodified-Since' },
+                ],
+            })),
         ];
     },
 };

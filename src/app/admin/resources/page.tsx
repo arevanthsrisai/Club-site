@@ -10,7 +10,7 @@ import FileUpload from "@/components/ui/FileUpload";
 import PageHeader from "@/components/ui/PageHeader";
 import { useAuth } from "@/lib/auth";
 import { logActivity } from "@/lib/api";
-import Image from "next/image";
+import Image from "@/components/ui/DeliveryImage";
 import { useToast } from "@/components/ui/Toast";
 
 export default function AdminResourcesPage() {

@@ -6,34 +6,54 @@ import { NextRequest, NextResponse } from "next/server";
 import { preview, previewAllows } from './lib/preview';
 import { workspacePath, canOpen } from './lib/accessPolicy';
 import { isAllowedRequestOrigin } from './lib/origin';
+import { canShareDelivery, DELIVERY_VARY, privateHeaders, PRIVATE_NO_STORE } from './lib/cachePolicy';
 
 const hidden = () => new NextResponse('Not Found', { status: 404, headers: {
-    'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow',
+    ...privateHeaders, 'X-Robots-Tag': 'noindex, nofollow',
 } });
 
 export async function proxy(request: NextRequest) {
     const path = request.nextUrl.pathname;
+    const readable = request.method === 'GET' || request.method === 'HEAD';
+    const icon = path === '/icon.png' || path === '/apple-icon.png';
+    // Keep bundled files outside the page/CSP and preview flows, as before.
+    if (path.startsWith('/images/') || path.startsWith('/avatars/')) {
+        return readable ? NextResponse.next() : new NextResponse(null, {
+            status: 405, headers: { ...privateHeaders, Allow: 'GET, HEAD' },
+        });
+    }
     const origin = request.headers.get('origin');
     if (preview) {
         if (request.headers.get('host') !== 'localhost:3425') return hidden();
         if (!previewAllows(path, request.method)) {
             return NextResponse.json({ error: 'Read-only preview. Use the emulator for changes.' },
-                { status: 403, headers: { 'Cache-Control': 'no-store' } });
+                { status: 403, headers: privateHeaders });
         }
     }
-    if (path.startsWith('/api/')) {
-        if (!['GET', 'HEAD'].includes(request.method)) {
+    // These fixed metadata handlers contain no page scripts, nonce, or viewer data.
+    if (readable && (path === '/robots.txt' || path === '/sitemap.xml') &&
+        ['rsc', 'next-router-state-tree', 'next-router-prefetch', 'next-router-segment-prefetch'].every(h => !request.headers.has(h))) {
+        const response = NextResponse.next();
+        response.headers.set('Vary', DELIVERY_VARY);
+        response.headers.set('Cache-Control', canShareDelivery(request) && !request.nextUrl.search
+            ? 'public, max-age=300, s-maxage=3600' : PRIVATE_NO_STORE);
+        return response;
+    }
+    if (path === '/api' || path.startsWith('/api/')) {
+        if (!readable) {
             if (origin && !isAllowedRequestOrigin(origin, request.headers.get('host'), request.headers.get('x-forwarded-host'))) {
-                return new NextResponse(null, { status: 403 });
+                return new NextResponse(null, { status: 403, headers: privateHeaders });
             }
-            if (request.headers.get('sec-fetch-site') === 'cross-site') return new NextResponse(null, { status: 403 });
+            if (request.headers.get('sec-fetch-site') === 'cross-site') return new NextResponse(null, { status: 403, headers: privateHeaders });
             const size = Number(request.headers.get('content-length') || 0);
             if (!request.headers.get('content-type')?.startsWith('multipart/form-data') && size > 1048576) {
-                return new NextResponse(null, { status: 413 });
+                return new NextResponse(null, { status: 413, headers: privateHeaders });
             }
         }
         const api = NextResponse.next();
-        if (!/^\/api\/(images\/|gallery\/media$|avatars$|health$)/.test(path)) api.headers.set('Cache-Control', 'private, no-store');
+        if (!readable || !/^\/api\/(images\/[A-Za-z0-9_-]{8,64}|gallery\/media|avatars)$/.test(path)) {
+            api.headers.set('Cache-Control', PRIVATE_NO_STORE);
+        }
         return api;
     }
     if (/^\/admin(?:\/|$)/i.test(path)) return hidden();
@@ -97,8 +117,8 @@ export async function proxy(request: NextRequest) {
     )) {
         response.headers.set('x-middleware-rewrite', target.href.replace('://localhost:', '://127.0.0.1:'));
     }
-    if (internal || path.startsWith('/auth/') || path === '/profile') {
-        response.headers.set('Cache-Control', 'private, no-store');
+    if (!icon || !readable) response.headers.set('Cache-Control', PRIVATE_NO_STORE);
+    if (internal || /^\/(?:auth|profile)(?:\/|$)/.test(path)) {
         response.headers.set('X-Robots-Tag', 'noindex, nofollow');
         response.headers.set('Referrer-Policy', 'no-referrer');
     }
@@ -110,5 +130,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-    matcher: ['/((?!_next/static|_next/image|favicon.ico|images/|avatars/).*)'],
+    matcher: ['/((?!_next/static(?:/|$)|_next/image(?:/|$)).*)'],
 };

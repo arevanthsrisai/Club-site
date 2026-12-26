@@ -38,6 +38,11 @@ export function validateLegacyRootKey(key: string): boolean {
     return /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}-[\w.-]+$/.test(key);
 }
 
+/** Recovery source videos are permission-gated on every delivery path. */
+export function isRestrictedRecoveryKey(key: string): boolean {
+    return /^\/?gallery\/[\w-]+\/[0-9a-f-]{36}-private-original\.(mp4|webm)$/i.test(key);
+}
+
 /** Includes old flat gallery/ keys; keep the original slash for exact B2 lookups. */
 export function isGalleryObjectKey(key: string): boolean {
     return validateKey(key) && /^\/?gallery\//.test(key);

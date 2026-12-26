@@ -4,6 +4,9 @@ import { ResourceCategory } from "@/types";
 import ResourceCategoryTabs from "@/components/public/ResourceCategoryTabs";
 import { Metadata } from "next";
 import { getResources } from "@/services/resources";
+import { publicRead } from "@/lib/publicRead";
+
+const readResources = publicRead(() => getResources({ throwOnError: true }), 20_000);
 
 export const metadata: Metadata = {
     title: "Learning Resources",
@@ -17,7 +20,7 @@ export default async function ResourcesPage({
 }: {
     searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
-    const [allResources, { category }] = await Promise.all([getResources(), searchParams]);
+    const [allResources, { category }] = await Promise.all([readResources().catch(() => []), searchParams]);
 
     // Unknown or absent category param falls back to AIML.
     const activeCategory: ResourceCategory =

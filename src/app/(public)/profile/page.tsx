@@ -5,7 +5,7 @@ import { useAuth, useSignOut } from "@/lib/auth";
 import { getUserProfile, updateUserProfile, getOnboardingConfig, OnboardingConfig } from "@/lib/api";
 import { Timestamp } from "firebase/firestore";
 import { useRouter, useSearchParams } from "next/navigation";
-import Image from "next/image";
+import Image from "@/components/ui/DeliveryImage";
 import {
     User, LogOut, Edit2, AlertCircle, Briefcase, Layers,
     CheckCircle, Camera, BadgeCheck, ShieldAlert, Phone, CalendarDays, RefreshCw

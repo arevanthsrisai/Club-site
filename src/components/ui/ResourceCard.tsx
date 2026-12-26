@@ -1,4 +1,4 @@
-import Image from "next/image";
+import Image from "@/components/ui/DeliveryImage";
 import { ArrowRight, FileText, Image as ImageIcon, Link as LinkIcon, Download } from "lucide-react";
 import { Resource } from "@/types";
 

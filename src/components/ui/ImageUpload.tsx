@@ -1,4 +1,4 @@
-import Image from "next/image";
+import Image from "@/components/ui/DeliveryImage";
 import { useState } from "react";
 import { Images } from "lucide-react";
 import { uploadMedia } from "@/lib/mediaUpload";

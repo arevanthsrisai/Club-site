@@ -53,6 +53,6 @@ export async function POST(request: Request) {
         return Response.json({fields, version:form.version ?? 1, responses:mine?.docs.map(doc=>{
             const row=doc.data();
             return {id:doc.id, answers:row.answers, fields:row.fieldSnapshot ?? access?.legacyFields ?? fields, submittedAt:row.submittedAt?.toDate()?.toISOString()};
-        }) ?? []}, {headers:{"Cache-Control":"no-store"}});
+        }) ?? []}, {headers:{"Cache-Control":"private, no-store"}});
     });
 }

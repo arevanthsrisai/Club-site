@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import Image from "@/components/ui/DeliveryImage";
 import { User, ChevronRight } from "lucide-react";
 
 /**

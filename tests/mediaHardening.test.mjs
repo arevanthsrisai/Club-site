@@ -52,6 +52,7 @@ test.beforeEach(() => {
     delete offline.references;
     delete offline.replacementRef;
     delete offline.sharedKey;
+    delete offline.publicRows;
     offline.stashOps = [];
     offline.ctx = {uid: "member-1",  isAdmin: true, permissions: ["gallery.manage"] };
     offline.send = async cmd => { calls.push(cmd.input); return {}; };
@@ -128,7 +129,6 @@ test("storage fails closed on invalid keys or incomplete version listings before
     await assert.rejects(storage.deleteObjectPermanent({}, key));
 });
 
-const { GET: serve } = await import("../src/app/api/gallery/media/route.ts");
 const mediaRequest = range => new Request(`https://club.test/api/gallery/media?key=${key}`, {
     headers: range === undefined ? {} : {range},
 });
@@ -194,7 +194,28 @@ mocks.set("@/lib/videoCompress", `
     export const compressVideo = async () => globalThis.mediaTest.videoResult ?? {data: null, error: 'internal details'};
 `);
 mocks.set("@/lib/firebaseAdmin", `
-    export const getAdminFirestore = () => ({collection: () => ({
+    function publicDb(rows) {
+        const snap = data => ({exists: !!data, data: () => data});
+        return {
+            getAll: async (...refs) => refs.slice(0, -1).map(ref => snap(rows.events?.[ref.id])),
+            collection: name => ({
+                doc: id => ({id, get: async () => snap(rows[name]?.[id])}),
+                where(field, op, values) {
+                    return {
+                        select() { return this; },
+                        limit(n) { this.n = n; return this; },
+                        async get() {
+                            if (!this.n) throw new Error('Unbounded cache lookup');
+                            const docs = Object.values(rows[name] ?? {}).filter(row =>
+                                op === 'in' ? values.includes(row[field]) : row[field] === values).slice(0, this.n).map(snap);
+                            return {docs, empty: !docs.length};
+                        },
+                    };
+                },
+            }),
+        };
+    }
+    export const getAdminFirestore = () => globalThis.mediaTest.publicRows ? publicDb(globalThis.mediaTest.publicRows) : ({collection: () => ({
         doc: () => globalThis.mediaTest.replacementRef ?? ({
             get: async () => ({exists: true, updateTime: 'fixture-revision', data: () => globalThis.mediaTest.asset}),
             update: async (data, precondition) => { globalThis.mediaTest.stashOps.push(['update', data, precondition]); return {writeTime: 'deleting-revision'}; },
@@ -209,6 +230,7 @@ mocks.set("@/lib/imageReferences", `
     export const hasRawImageReference = async key => globalThis.mediaTest.sharedKey === key;
     export const describeReferences = () => 'This image has a reference.';
 `);
+const { GET: serve } = await import("../src/app/api/gallery/media/route.ts");
 const { POST: upload } = await import("../src/app/api/media/upload/route.ts");
 const { POST: galleryUpload } = await import("../src/app/api/gallery/upload/route.ts");
 const { POST: stashUpload } = await import("../src/app/api/admin/images/route.ts");
@@ -316,11 +338,103 @@ test("friendly URLs preserve short-lived images and external redirects but rejec
     offline.send = async () => stored("bytes", "text/html");
     const res = await image(mediaRequest(), ctx);
     assert.match(res.headers.get("content-disposition"), /^attachment/);
-    assert.match(res.headers.get("cache-control"), /max-age=300/);
+    assert.equal(res.headers.get("cache-control"), "private, no-store");
     offline.asset = {externalUrl: "https://cdn.test/image.jpg"};
     assert.equal((await image(mediaRequest(), ctx)).status, 307);
     offline.asset = {externalUrl: "https://user@cdn.test/image.jpg"};
     assert.equal((await image(mediaRequest(), ctx)).status, 500);
+});
+
+const cacheOf = res => res.headers.get("cache-control");
+const noStore = "private, no-store";
+const publicMedia = "public, max-age=300, s-maxage=3600";
+const media = (key, headers, suffix = "") => new Request(
+    `https://club.test/api/gallery/media?key=${encodeURIComponent(key)}${suffix}`, {headers});
+
+test("public cache requires a current indexed publication reference, not an upload prefix", async () => {
+    const eventImage = "event-covers/banner.webp";
+    const resource = "resources/pdfs/guide.pdf";
+    const personal = "profiles/uid/image.webp";
+    offline.publicRows = {
+        events: {live: {image: `/api/gallery/media?key=${encodeURIComponent(eventImage)}`, publication: "published"}},
+        event_drafts: {draft: {image: "event-covers/unpublished.webp"}},
+        resources: {guide: {url: resource}},
+        alumni: {one: {photoURL: personal}},
+    };
+    offline.send = async () => stored("data", "image/webp");
+    assert.equal(cacheOf(await serve(media(eventImage))), publicMedia);
+    assert.equal(cacheOf(await serve(media(resource))), publicMedia);
+    assert.equal(cacheOf(await serve(media(personal))), noStore);
+    assert.equal(cacheOf(await serve(media("event-covers/unpublished.webp"))), noStore);
+    for (const headers of [{authorization: "Bearer fake"}, {cookie: "other=x; __session=fake"}, {range: "bytes=0-1"}]) {
+        assert.equal(cacheOf(await serve(media(eventImage, headers))), noStore);
+    }
+    assert.equal(cacheOf(await serve(media(eventImage, {}, "&x=1"))), noStore);
+    assert.equal(cacheOf(await serve(media(eventImage, {}, "&key=duplicate"))), noStore);
+    assert.match((await serve(media(eventImage))).headers.get("vary"), /Cookie, Authorization, Range/i);
+    offline.publicRows.events.live.publication = "archived";
+    assert.equal(cacheOf(await serve(media(eventImage))), noStore);
+    offline.send = async () => { throw new Error("missing"); };
+    const missing = await serve(media(eventImage));
+    assert.equal(missing.status, 404);
+    assert.equal(cacheOf(missing), noStore);
+});
+
+test("gallery renditions follow the public master and gallery thumbnails follow a published video", async () => {
+    const family = "gallery/event-1/12345678-1234-1234-1234-123456789abc-";
+    const photo = family + "r1-1200x800.jpg";
+    const video = family + "v1.mp4";
+    const thumbnail = family + "thumbnail.webp";
+    offline.publicRows = {
+        events: {"event-1": {}},
+        gallery: {
+            p: {eventId: "event-1", storageKey: photo},
+            v: {eventId: "event-1", storageKey: video, thumbnailKey: thumbnail, type: "video"},
+        },
+    };
+    offline.send = async cmd => cmd.input.Range ? stored("da", "video/mp4", "bytes 0-1/4") : stored("data", "image/webp");
+    for (const key of [photo, photo + ".384.webp", photo + ".960.webp", video + ".360.mp4", thumbnail]) {
+        assert.equal(cacheOf(await serve(media(key))), publicMedia, key);
+    }
+    assert.equal(cacheOf(await serve(media(photo + ".512.webp"))), noStore);
+    const partial = await serve(media(video, {range: "bytes=0-1"}));
+    assert.equal(partial.status, 206);
+    assert.equal(cacheOf(partial), noStore);
+    delete offline.publicRows.events["event-1"];
+    assert.equal(cacheOf(await serve(media(photo + ".384.webp"))), noStore);
+});
+
+test("only a published stash alias gets the replaceable TTL; recovery aliases never read B2", async () => {
+    const url = "/api/images/asset-123";
+    const ctx = {params: Promise.resolve({id: "asset-123"})};
+    const alias = headers => image(new Request(`https://club.test${url}`, {headers}), ctx);
+    const original = "image-stash/original.webp";
+    const replacement = "image-stash/new.webp";
+    const record = {key: original};
+    offline.publicRows = { image_assets: {"asset-123": record}, alumni: {} };
+    offline.send = async cmd => stored(cmd.input.Key, "image/webp");
+    assert.equal(cacheOf(await alias()), noStore);
+    offline.publicRows.alumni.one = {photoURL: url};
+    for (const key of [original, replacement]) {
+        record.key = key;
+        const res = await alias();
+        assert.equal(cacheOf(res), "public, max-age=60, s-maxage=300");
+        assert.equal(await res.text(), key);
+    }
+    assert.equal(cacheOf(await alias({cookie: "__session=fake"})), noStore);
+    record.key = "profiles/uid/image.webp";
+    assert.equal(cacheOf(await alias()), noStore);
+    record.key = "/gallery/event-1/12345678-1234-1234-1234-123456789abc-private-original.mp4";
+    calls.length = 0;
+    const blocked = await alias();
+    assert.equal(blocked.status, 404);
+    assert.equal(cacheOf(blocked), noStore);
+    assert.equal(calls.length, 0);
+    record.key = null;
+    record.externalUrl = "https://cdn.test/photo.png";
+    const redirect = await alias();
+    assert.equal(redirect.status, 307);
+    assert.equal(cacheOf(redirect), noStore);
 });
 
 const { POST: backfill } = await import("../src/app/api/gallery/backfill-thumbnails/route.ts");

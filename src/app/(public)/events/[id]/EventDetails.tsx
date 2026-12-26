@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import Image from "next/image";
+import Image from "@/components/ui/DeliveryImage";
 import { EVENT_LABELS, eventTypeOf } from '@/lib/eventTypes';
 import EventGallery from "@/components/gallery/EventGallery";
 import EventActions from '@/components/public/EventActions';

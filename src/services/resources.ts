@@ -19,7 +19,7 @@ function normalizeCategory(value: unknown): ResourceCategory {
     return value === "AIML" || value === "DSA" ? value : "General";
 }
 
-export async function getResources(): Promise<Resource[]> {
+export async function getResources({ throwOnError = false } = {}): Promise<Resource[]> {
     try {
         const querySnapshot = await getDocs(collection(db, "resources"));
         return querySnapshot.docs.map((doc) => ({
@@ -28,6 +28,7 @@ export async function getResources(): Promise<Resource[]> {
             category: normalizeCategory((doc.data() as Resource).category),
         } as Resource));
     } catch (error) {
+        if (throwOnError) throw error;
         console.warn("Firebase fetch failed (Resources):", error);
         return [];
     }

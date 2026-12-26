@@ -131,6 +131,8 @@ body:has(.preview-notice) main { padding-bottom:3rem; }
     .account-toggle svg { transition:transform .22s var(--ease-out); }
     .account-toggle[aria-expanded=true] svg { transform:rotate(180deg); }
 }
+/* Keep the Sea of Sorrow spawn under the profile button from overlapping the open account dropdown. */
+:has(.account-options:not([hidden])) .seaofsorrow { display: none; }
 .workspace-search {
     display:flex; align-items:center; gap:.65rem; min-height:2.8rem; margin-bottom:1rem;
     padding-inline:.8rem; border-radius:.8rem; color:#adc2e3; background:#080e1a; border:1px solid #89a8d93d;

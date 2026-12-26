@@ -1,9 +1,10 @@
 import { getAdminFirestore } from '@/lib/firebaseAdmin';
 import { isPublished } from '@/lib/registrationCapacity';
+import { publicRead } from '@/lib/publicRead';
 
 // Private documents are never placed in the publicly readable events collection
 // before their due time. The first events request after the deadline promotes them.
-export async function publishDueEvents() {
+export const publishDueEvents = publicRead(async () => {
     if (process.env.NEXT_PUBLIC_RELU_PREVIEW === 'readonly') return;
     const db = getAdminFirestore();
     const due = await db.collection('event_drafts').where('publishAt','>',0).where('publishAt','<=',Date.now()).get();
@@ -13,4 +14,4 @@ export async function publishDueEvents() {
         tx.create(db.collection('events').doc(doc.id),{...fresh,publication:'published',publishAt:null});
         tx.delete(doc.ref);
     })));
-}
+});

@@ -7,7 +7,7 @@ import { ClubRole, roleLabel } from "@/lib/roles";
 import { formatDisplayDate } from "@/lib/birthdays";
 import { safeHttpUrl } from "@/lib/publicUrl";
 import { Shield, Briefcase, GraduationCap, Coins, Terminal, Zap, Crown, Linkedin, Github, Instagram, X, Calendar, User, History } from "lucide-react";
-import Image from "next/image";
+import Image from "@/components/ui/DeliveryImage";
 
 // Re-exported for the components that imported it from this module before it
 // moved to /lib/publicUrl (which the server API routes also use).

@@ -31,9 +31,9 @@ let pending: ReturnType<typeof nextEvent> | undefined;
 export async function GET() {
     const read = pending ??= nextEvent();
     try {
-        return Response.json(await read, { headers: { 'Cache-Control': 'no-store' } });
+        return Response.json(await read, { headers: { 'Cache-Control': 'private, no-store' } });
     } catch {
-        return Response.json({ error: 'Schedule unavailable' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+        return Response.json({ error: 'Schedule unavailable' }, { status: 503, headers: { 'Cache-Control': 'private, no-store' } });
     } finally {
         if (pending === read) pending = undefined;
     }

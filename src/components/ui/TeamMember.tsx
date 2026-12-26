@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import Image from "@/components/ui/DeliveryImage";
 import { Linkedin, Github, Mail, GraduationCap, Instagram } from "lucide-react";
 
 /** Only http(s) URLs are ever turned into links from stored profile data. */
