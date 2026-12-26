@@ -58,8 +58,14 @@ export function getStorageConfig(): StorageConfig | null {
     return getB2Config();
 }
 
+let lastClient: { config: StorageConfig; client: S3Client } | undefined;
 function getClient(config: StorageConfig): S3Client {
-    return new S3Client({
+    if (lastClient && lastClient.config.provider === config.provider &&
+        lastClient.config.endpoint === config.endpoint && lastClient.config.region === config.region &&
+        lastClient.config.accessKeyId === config.accessKeyId && lastClient.config.secretAccessKey === config.secretAccessKey) {
+        return lastClient.client;
+    }
+    const client = new S3Client({
         region: config.region,
         endpoint: config.endpoint,
         credentials: {
@@ -67,6 +73,8 @@ function getClient(config: StorageConfig): S3Client {
             secretAccessKey: config.secretAccessKey,
         },
     });
+    lastClient = { config, client };
+    return client;
 }
 
 export type GalleryMediaType = "image" | "video" | "pdf";

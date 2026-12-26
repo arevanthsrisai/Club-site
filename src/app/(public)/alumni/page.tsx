@@ -1,5 +1,6 @@
 import { GraduationCap, Linkedin, Briefcase, Building2 } from "lucide-react";
-import { getAlumni } from "@/lib/api";
+import { getAlumni } from "@/services/alumni";
+import { publicRead } from "@/lib/publicRead";
 import { Alumni } from "@/types";
 import { groupAlumniByBatch } from "@/lib/alumni";
 import { Metadata } from "next";
@@ -10,6 +11,7 @@ export const metadata: Metadata = {
 };
 
 export const revalidate = 0;
+const readAlumni = publicRead(getAlumni, 20_000);
 
 /** Stored URLs become links only when they are real http(s) URLs. */
 function safeHttpUrl(raw: string | undefined): string | null {
@@ -25,7 +27,7 @@ function safeHttpUrl(raw: string | undefined): string | null {
 export default async function AlumniPage() {
     let alumni: Alumni[] = [];
     try {
-        alumni = await getAlumni();
+        alumni = await readAlumni();
     } catch {
         alumni = [];
     }

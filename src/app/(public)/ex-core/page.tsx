@@ -2,6 +2,7 @@ import { Metadata } from 'next';
 import ExCoreClient from './ExCoreClient';
 import { getAdminFirestore } from '@/lib/firebaseAdmin';
 import type { ExCoreMember } from '@/lib/excore';
+import { publicRead } from '@/lib/publicRead';
 
 export const metadata: Metadata = {
     title: 'Ex-Core',
@@ -32,6 +33,12 @@ function toPlainMember(doc: { id: string; data: () => Record<string, unknown> })
     };
 }
 
+const readMembers = publicRead(async () => {
+    const snap = await getAdminFirestore().collection('ex_core_members')
+        .select('name', 'photoURL', 'bio', 'socials', 'memberType', 'exCoreBatch', 'roleHistory', 'displayOrder').get();
+    return snap.docs.map(toPlainMember);
+}, 20_000);
+
 /**
  * Public Ex-Core page: former Core members & Activators by tenure year.
  * Reads only the public ex_core_members collection server-side.
@@ -39,8 +46,7 @@ function toPlainMember(doc: { id: string; data: () => Record<string, unknown> })
 export default async function ExCorePage() {
     let members: ExCoreMember[] = [];
     try {
-        const snap = await getAdminFirestore().collection('ex_core_members').get();
-        members = snap.docs.map(toPlainMember);
+        members = await readMembers();
     } catch (error) {
         console.error('Failed to load Ex-Core members:', error);
     }

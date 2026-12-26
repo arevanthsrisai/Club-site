@@ -6,7 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { preview, previewAllows } from './lib/preview';
 import { workspacePath, canOpen } from './lib/accessPolicy';
 import { isAllowedRequestOrigin } from './lib/origin';
-import { privateHeaders, PRIVATE_NO_STORE } from './lib/cachePolicy';
+import { canShareDelivery, DELIVERY_VARY, privateHeaders, PRIVATE_NO_STORE } from './lib/cachePolicy';
 
 const hidden = () => new NextResponse('Not Found', { status: 404, headers: {
     ...privateHeaders, 'X-Robots-Tag': 'noindex, nofollow',
@@ -29,6 +29,15 @@ export async function proxy(request: NextRequest) {
             return NextResponse.json({ error: 'Read-only preview. Use the emulator for changes.' },
                 { status: 403, headers: privateHeaders });
         }
+    }
+    // These fixed metadata handlers contain no page scripts, nonce, or viewer data.
+    if (readable && (path === '/robots.txt' || path === '/sitemap.xml') &&
+        ['rsc', 'next-router-state-tree', 'next-router-prefetch', 'next-router-segment-prefetch'].every(h => !request.headers.has(h))) {
+        const response = NextResponse.next();
+        response.headers.set('Vary', DELIVERY_VARY);
+        response.headers.set('Cache-Control', canShareDelivery(request) && !request.nextUrl.search
+            ? 'public, max-age=300, s-maxage=3600' : PRIVATE_NO_STORE);
+        return response;
     }
     if (path === '/api' || path.startsWith('/api/')) {
         if (!readable) {
