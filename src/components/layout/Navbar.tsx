@@ -179,8 +179,11 @@ export default function Navbar() {
                 </div>
                 <div className="ml-auto flex items-center justify-end gap-1 lg:ml-0 lg:min-w-28">
                     {loading ? <span className="w-20" /> : user ? (
-                        <AccountMenu key={`${pathname}:${user.uid}`} uid={user.uid} staff={profile?.uid === user.uid}
-                            initial={user.email?.charAt(0).toUpperCase() || "U"} />
+                        <div className="relative">
+                            <AccountMenu key={`${pathname}:${user.uid}`} uid={user.uid} staff={profile?.uid === user.uid}
+                                initial={user.email?.charAt(0).toUpperCase() || "U"} />
+                            <SeaOfSorrow />
+                        </div>
                     ) : (
                         <div className="relative">
                             <Link href="/auth/login" className="inline-flex min-h-11 items-center rounded-full bg-white px-4 text-sm font-bold text-slate-950 transition-colors hover:bg-blue-100 sm:px-6">Sign In</Link>
